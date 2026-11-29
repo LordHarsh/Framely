@@ -24,6 +24,8 @@ export interface LiveChannel {
   logoUrl?: string;
   category?: string;
   country?: string;
+  server?: string;
+  channelCode?: string;
 }
 
 const emptyAnimeCatalog: AnimeCatalog = { trending: [], topRated: [], movies: [] };
@@ -221,6 +223,7 @@ export const useAppStore = create<AppState>()(
       },
 
       // Live channel fetching — called from Home so data is ready before the user navigates to Live TV
+      // Uses ntv.st API with pagination; loads the first page (50 channels) eagerly.
       fetchLiveChannels: async (force = false) => {
         const { lastLiveChannelsFetched, liveChannelsLoading, liveChannels } = get();
         const now = Date.now();
@@ -231,21 +234,22 @@ export const useAppStore = create<AppState>()(
 
         set({ liveChannelsLoading: true, liveChannelsError: null });
         try {
-          const res = await fetch('https://vidcdn.vip/api/channels');
+          const res = await fetch('https://ntv.st/api/get-channels?limit=50&offset=0');
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           const data = await res.json();
 
-          const channels: LiveChannel[] = (data.channels ?? data)
-            .filter((c: any) => c.id && (c.name || c.channelName) && c.status !== 'offline')
+          const rawList: any[] = Array.isArray(data) ? data : (data.channels ?? data.data ?? []);
+          const channels: LiveChannel[] = rawList
+            .filter((c: any) => c.channel_id ?? c.id)
             .map((c: any) => ({
-              id: String(c.id),
-              channelName: c.name || c.channelName,
-              slug: c.slug,
-              logoUrl: c.logo
-                ? new URL(c.logo, 'https://vidcdn.vip').toString()
-                : c.logoUrl,
+              id: String(c.channel_id ?? c.id),
+              channelName: c.channel_name ?? c.name ?? c.channelName ?? '',
+              slug: String(c.channel_id ?? c.id),
+              logoUrl: (c.channel_image || c.logo || c.logoUrl) || undefined,
               category: c.category,
               country: c.country,
+              server: c.server,
+              channelCode: c.channel_code,
             }));
 
           set({ liveChannels: channels, liveChannelsLoading: false, lastLiveChannelsFetched: now });

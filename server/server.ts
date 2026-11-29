@@ -7,6 +7,7 @@ import { logger } from '../utils/logger';
 import helmet from 'helmet';
 import { rateLimit } from 'express-rate-limit';
 import { liveScheduleHandler } from './liveScheduleHandler.js';
+import { liveEmbedHandler } from './liveEmbedHandler.js';
 
 // Load .env for local development (not used in Vercel)
 // override: true ensures server/.env values take precedence over any root .env
@@ -516,11 +517,12 @@ app.use('/api/tmdb', validateApiKey, async (req: Request, res: Response) => {
   }
 });
 
-// ── Live TV Schedule ─────────────────────────────────────────────────────────
+// ── Live TV Schedule & Embed Resolver ────────────────────────────────────────
 app.get('/api/live-schedule', liveScheduleHandler);
+app.get('/api/live-embed', liveEmbedHandler);
 
-// ── Player Proxy (strips X-Frame-Options so cinevid.pro can be embedded) ──────
-const PROXY_ALLOWED_ORIGINS = ['https://cinevid.pro', 'https://vidcdn.vip', 'https://nxsha.space'];
+// ── Player Proxy ──────────────────────────────────────────────────────────────
+const PROXY_ALLOWED_ORIGINS = ['https://ntv.st', 'https://vidcdn.vip', 'https://nxsha.space'];
 const PROXY_HEADERS_TO_STRIP = new Set([
   'x-frame-options', 'content-security-policy', 'content-security-policy-report-only',
   'cross-origin-embedder-policy', 'cross-origin-opener-policy', 'cross-origin-resource-policy',
@@ -539,7 +541,7 @@ const PROXY_INTERCEPTOR_SCRIPT = `<script>
     }
     try {
       var resolved = new URL(url, document.baseURI || window.location.href).href;
-      if (/^https?:\\/\\/(cinevid\\.pro|vidcdn\\.vip)/i.test(resolved)) {
+      if (/^https?:\\/\\/(ntv\\.st|vidcdn\\.vip)/i.test(resolved)) {
         return PROXY + encodeURIComponent(resolved);
       }
       return url;

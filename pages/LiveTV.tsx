@@ -1,8 +1,11 @@
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import Navbar from '../components/Navbar';
-import { Play, Search, Tv, ExternalLink, ShieldCheck, X } from 'lucide-react';
-import { useAppStore, LiveChannel } from '../store/useAppStore';
+import { Play, Search, Tv, X, Loader2 } from 'lucide-react';
+import { LiveChannel } from '../store/useAppStore';
+
+const NTV_API = 'https://ntv.st/api/get-channels';
+const PAGE_SIZE = 50;
 
 const ChannelCard: React.FC<{ channel: LiveChannel; onClick: () => void }> = ({ channel, onClick }) => {
   const [imgError, setImgError] = useState(false);
@@ -14,7 +17,6 @@ const ChannelCard: React.FC<{ channel: LiveChannel; onClick: () => void }> = ({ 
       onClick={onClick}
       className="group relative aspect-video rounded-lg overflow-hidden cursor-pointer bg-white/5 border border-white/5 hover:border-white/20 hover:bg-white/10 transition-all duration-150 text-left"
     >
-      {/* Logo image if available */}
       {channel.logoUrl && !imgError ? (
         <>
           <div className="absolute inset-0 bg-black/60 flex items-center justify-center p-3">
@@ -25,7 +27,6 @@ const ChannelCard: React.FC<{ channel: LiveChannel; onClick: () => void }> = ({ 
               className="max-h-full max-w-full object-contain drop-shadow-lg"
             />
           </div>
-          {/* Hover overlay */}
           <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
             <div className="w-8 h-8 rounded-full bg-white/20 flex items-center justify-center">
               <Play className="w-4 h-4 text-white ml-0.5" />
@@ -33,7 +34,6 @@ const ChannelCard: React.FC<{ channel: LiveChannel; onClick: () => void }> = ({ 
           </div>
         </>
       ) : (
-        /* Fallback: no logo */
         <div className="absolute inset-0 flex flex-col items-center justify-center p-2 gap-1.5">
           <div className="w-8 h-8 rounded-full bg-white/10 group-hover:bg-white/20 flex items-center justify-center transition">
             <Play className="w-4 h-4 text-white ml-0.5" />
@@ -44,14 +44,12 @@ const ChannelCard: React.FC<{ channel: LiveChannel; onClick: () => void }> = ({ 
         </div>
       )}
 
-      {/* Channel name tooltip on hover (when logo is shown) */}
       {channel.logoUrl && !imgError && (
         <div className="absolute bottom-0 left-0 right-0 p-1.5 bg-gradient-to-t from-black/80 to-transparent opacity-0 group-hover:opacity-100 transition-opacity">
           <p className="text-white text-[10px] font-medium text-center line-clamp-1">{channel.channelName}</p>
         </div>
       )}
 
-      {/* LIVE badge */}
       <div className="absolute top-1.5 right-1.5 flex items-center gap-1 bg-red-600/80 rounded-full px-1.5 py-0.5">
         <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
         <span className="text-[9px] font-bold text-white uppercase tracking-wide">Live</span>
@@ -60,46 +58,44 @@ const ChannelCard: React.FC<{ channel: LiveChannel; onClick: () => void }> = ({ 
   );
 };
 
-/* ── Redirect Modal ─────────────────────────────────────────────────────────── */
-interface RedirectModalProps {
+/* ── Channel Player Modal ───────────────────────────────────────────────────── */
+interface ChannelPlayerModalProps {
   channel: LiveChannel;
   onClose: () => void;
 }
 
-export const getCinevidChannelUrl = (channel: LiveChannel): string => {
-  if (channel.slug) {
-    return `https://cinevid.pro/channels/${channel.slug}`;
-  }
-  const cleanName = channel.channelName
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-  const cleanCountry = channel.country ? channel.country.toLowerCase() : '';
-  const fallbackSlug = cleanCountry && !cleanName.endsWith(cleanCountry)
-    ? `${cleanName}-${cleanCountry}`
-    : cleanName;
+const ChannelPlayerModal: React.FC<ChannelPlayerModalProps> = ({ channel, onClose }) => {
+  const [embedUrl, setEmbedUrl] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-  return fallbackSlug
-    ? `https://cinevid.pro/channels/${fallbackSlug}`
-    : `https://cinevid.pro/player.html?id=${channel.id}`;
-};
+  const resolveEmbed = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const params = new URLSearchParams({
+        id: channel.id,
+        name: channel.channelName,
+      });
+      if (channel.server) params.set('server', channel.server);
+      if (channel.channelCode) params.set('code', channel.channelCode);
 
-const RedirectModal: React.FC<RedirectModalProps> = ({ channel, onClose }) => {
-  const [countdown, setCountdown] = useState(5);
-  const targetUrl = getCinevidChannelUrl(channel);
+      const res = await fetch(`/api/live-embed?${params.toString()}`);
+      const data = await res.json();
+      if (!res.ok || !data.embedUrl) {
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
+      setEmbedUrl(data.embedUrl);
+    } catch (err: any) {
+      setError(err.message || 'Failed to load stream');
+    } finally {
+      setLoading(false);
+    }
+  }, [channel]);
 
   useEffect(() => {
-    if (countdown <= 0) {
-      window.location.href = targetUrl;
-      return;
-    }
-    const timer = setTimeout(() => setCountdown(c => c - 1), 1000);
-    return () => clearTimeout(timer);
-  }, [countdown, targetUrl]);
-
-  const handleRedirectNow = () => {
-    window.location.href = targetUrl;
-  };
+    resolveEmbed();
+  }, [resolveEmbed]);
 
   return (
     <motion.div
@@ -109,107 +105,55 @@ const RedirectModal: React.FC<RedirectModalProps> = ({ channel, onClose }) => {
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
       onClick={onClose}
     >
-      {/* Backdrop */}
-      <div className="absolute inset-0 bg-black/70 backdrop-blur-sm" />
+      <div className="absolute inset-0 bg-black/80 backdrop-blur-sm" />
 
-      {/* Modal */}
       <motion.div
         initial={{ opacity: 0, scale: 0.95, y: 10 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.95, y: 10 }}
         transition={{ type: 'spring', bounce: 0.15, duration: 0.4 }}
         onClick={e => e.stopPropagation()}
-        className="relative w-full max-w-md bg-[#1a1a1a] border border-white/10 rounded-2xl p-6 md:p-8 shadow-2xl"
+        className="relative w-full max-w-4xl bg-[#111] border border-white/10 rounded-2xl overflow-hidden shadow-2xl"
       >
-        {/* Close button */}
-        <button
-          onClick={onClose}
-          className="absolute top-4 right-4 text-gray-500 hover:text-white transition"
-        >
-          <X className="w-5 h-5" />
-        </button>
-
-        {/* Icon */}
-        <div className="flex justify-center mb-5">
-          <div className="w-14 h-14 rounded-full bg-red-500/10 border border-red-500/20 flex items-center justify-center">
-            <ExternalLink className="w-7 h-7 text-red-500" />
+        {/* Header */}
+        <div className="flex items-center justify-between px-4 py-3 border-b border-white/10">
+          <div className="flex items-center gap-2">
+            <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
+            <span className="text-xs font-bold tracking-widest text-red-500 uppercase">Live</span>
+            <span className="text-white font-semibold text-sm ml-1">{channel.channelName}</span>
           </div>
+          <button onClick={onClose} className="text-gray-500 hover:text-white transition p-1">
+            <X className="w-5 h-5" />
+          </button>
         </div>
 
-        {/* Title */}
-        <h2 className="text-xl font-bold text-white text-center mb-2">
-          Opening External Player
-        </h2>
-        <p className="text-gray-400 text-sm text-center mb-6">
-          You're being redirected to an external website to watch{' '}
-          <span className="text-white font-medium">{channel.channelName}</span>.
-        </p>
-
-        {/* Adblocker tip */}
-        <div className="border border-yellow-500/15 rounded-xl p-4 mb-6">
-          <div className="flex gap-3">
-            <div>
-              <p className="text-yellow-200/90 text-sm font-medium mb-1">Use an Adblocker</p>
-              <p className="text-yellow-200/60 text-xs leading-relaxed">
-                For the best experience, use an adblocker like{' '}
-                <a
-                  href="https://chromewebstore.google.com/detail/ublock-origin-lite/ddkjiahejlhfcafbddmgiahcphecmpfh"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-yellow-300 underline underline-offset-2 hover:text-yellow-200 transition"
-                >
-                  uBlock Origin Lite
-                </a>{' '}
-                or the{' '}
-                <a
-                  href="https://brave.com"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-yellow-300 underline underline-offset-2 hover:text-yellow-200 transition"
-                >
-                  Brave browser
-                </a>
-                .
-              </p>
+        {/* Player — ntv.st embed */}
+        <div className="w-full aspect-video bg-black flex items-center justify-center">
+          {loading ? (
+            <Loader2 className="w-8 h-8 text-red-500 animate-spin" />
+          ) : error ? (
+            <div className="text-center p-6 space-y-3">
+              <p className="text-red-400 text-sm">{error}</p>
+              <button
+                onClick={resolveEmbed}
+                className="px-4 py-2 bg-white/10 hover:bg-white/20 text-white text-xs font-medium rounded-lg transition cursor-pointer"
+              >
+                Retry
+              </button>
             </div>
-          </div>
+          ) : embedUrl ? (
+            <iframe
+              src={embedUrl}
+              width="100%"
+              height="100%"
+              frameBorder="0"
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+              allowFullScreen
+              title={channel.channelName}
+              className="w-full h-full"
+            />
+          ) : null}
         </div>
-
-        {/* Actions */}
-        <div className="flex flex-col gap-2.5">
-          <button
-            onClick={handleRedirectNow}
-            className="w-full py-3 bg-red-600 hover:bg-red-500 text-white font-semibold rounded-xl transition flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-red-600/20"
-          >
-            <ExternalLink className="w-4 h-4" />
-            Redirect Now
-            {countdown > 0 && (
-              <span className="text-red-200 text-sm font-normal">({countdown}s)</span>
-            )}
-          </button>
-
-          <a
-            href={targetUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={onClose}
-            className="w-full py-2.5 bg-white/5 hover:bg-white/10 text-gray-300 hover:text-white text-sm font-medium rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer text-center"
-          >
-            Open in new tab instead
-          </a>
-
-          <button
-            onClick={onClose}
-            className="w-full py-2 text-gray-500 hover:text-gray-300 text-xs font-medium transition cursor-pointer"
-          >
-            Cancel
-          </button>
-        </div>
-
-        {/* URL preview */}
-        <p className="text-gray-600 text-[10px] text-center mt-4 truncate">
-          {targetUrl}
-        </p>
       </motion.div>
     </motion.div>
   );
@@ -218,22 +162,108 @@ const RedirectModal: React.FC<RedirectModalProps> = ({ channel, onClose }) => {
 /* ── LiveTV Page ────────────────────────────────────────────────────────────── */
 const LiveTV: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
   const [selectedChannel, setSelectedChannel] = useState<LiveChannel | null>(null);
 
-  const channels = useAppStore((s) => s.liveChannels);
-  const loading = useAppStore((s) => s.liveChannelsLoading);
-  const error = useAppStore((s) => s.liveChannelsError);
+  const [channels, setChannels] = useState<LiveChannel[]>([]);
+  const [offset, setOffset] = useState(0);
+  const [hasMore, setHasMore] = useState(true);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  // If the user lands directly on /live-tv without going through Home, fetch now
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const loadingRef = useRef(false);
+  // Keep latest values accessible inside the IntersectionObserver without re-registering
+  const offsetRef = useRef(0);
+  const hasMoreRef = useRef(true);
+  const queryRef = useRef('');
+
+  // Sync refs whenever state changes
+  useEffect(() => { offsetRef.current = offset; }, [offset]);
+  useEffect(() => { hasMoreRef.current = hasMore; }, [hasMore]);
+  useEffect(() => { queryRef.current = debouncedQuery; }, [debouncedQuery]);
+
+  // Debounce search input (400 ms)
   useEffect(() => {
-    useAppStore.getState().fetchLiveChannels();
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    debounceRef.current = setTimeout(() => setDebouncedQuery(searchQuery), 400);
+    return () => { if (debounceRef.current) clearTimeout(debounceRef.current); };
+  }, [searchQuery]);
+
+  // Reset list when query changes
+  useEffect(() => {
+    setChannels([]);
+    setOffset(0);
+    offsetRef.current = 0;
+    setHasMore(true);
+    hasMoreRef.current = true;
+    setError(null);
+    loadingRef.current = false;
+  }, [debouncedQuery]);
+
+  const fetchPage = useCallback(async (currentOffset: number, query: string) => {
+    if (loadingRef.current) return;
+    loadingRef.current = true;
+    setLoading(true);
+    setError(null);
+    try {
+      const params = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(currentOffset) });
+      if (query.trim()) params.set('q', query.trim().replace(/\s+/g, '+'));
+      const res = await fetch(`${NTV_API}?${params.toString()}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+
+      const rawList: any[] = Array.isArray(data) ? data : (data.channels ?? data.data ?? []);
+      const mapped: LiveChannel[] = rawList.map((c: any) => ({
+        id: String(c.channel_id ?? c.id),
+        channelName: c.channel_name ?? c.name ?? c.channelName ?? '',
+        slug: String(c.channel_id ?? c.id),
+        logoUrl: (c.channel_image || c.logo || c.logoUrl) || undefined,
+        category: c.category,
+        country: c.country,
+        server: c.server,
+        channelCode: c.channel_code,
+      }));
+
+      const nextOffset = currentOffset + mapped.length;
+      const more = typeof data.has_more === 'boolean' ? data.has_more : mapped.length === PAGE_SIZE;
+
+      setChannels(prev => currentOffset === 0 ? mapped : [...prev, ...mapped]);
+      setOffset(nextOffset);
+      offsetRef.current = nextOffset;
+      setHasMore(more);
+      hasMoreRef.current = more;
+    } catch (err: any) {
+      setError(err.message || 'Failed to load channels');
+    } finally {
+      loadingRef.current = false;
+      setLoading(false);
+    }
   }, []);
 
-  const filtered = useMemo(() => {
-    if (!searchQuery.trim()) return channels;
-    const q = searchQuery.toLowerCase();
-    return channels.filter(c => c.channelName.toLowerCase().includes(q));
-  }, [channels, searchQuery]);
+  // Initial fetch when query is settled
+  useEffect(() => {
+    fetchPage(0, debouncedQuery);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [debouncedQuery]);
+
+  // Infinite scroll — registered once; reads latest values via refs
+  useEffect(() => {
+    const el = sentinelRef.current;
+    if (!el) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0].isIntersecting && hasMoreRef.current && !loadingRef.current) {
+          fetchPage(offsetRef.current, queryRef.current);
+        }
+      },
+      { rootMargin: '400px' }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+    // fetchPage is stable (no deps), so this only runs once on mount
+  }, [fetchPage]);
 
   return (
     <div
@@ -246,13 +276,13 @@ const LiveTV: React.FC = () => {
       <Navbar />
 
       <main className="relative z-10 pt-24 md:pt-32 px-4 md:px-14 pb-24">
-        {/* Header row */}
+        {/* Header */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">
           <div className="flex items-center gap-3">
             <span className="w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse flex-shrink-0" />
             <h1 className="text-2xl md:text-3xl font-bold text-white">Live TV</h1>
-            {!loading && channels.length > 0 && (
-              <span className="text-gray-500 text-sm">({filtered.length})</span>
+            {channels.length > 0 && (
+              <span className="text-gray-500 text-sm">({channels.length}{hasMore ? '+' : ''})</span>
             )}
           </div>
 
@@ -274,41 +304,54 @@ const LiveTV: React.FC = () => {
           </div>
         )}
 
-        {loading ? (
+        {channels.length === 0 && loading ? (
+          /* Skeleton placeholders on first load */
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3">
             {[...Array(24)].map((_, i) => (
               <div key={i} className="aspect-video bg-white/5 animate-pulse rounded-lg" />
             ))}
           </div>
-        ) : filtered.length > 0 ? (
-          <motion.div
-            className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3"
-            initial="hidden"
-            animate="visible"
-            variants={{ visible: { transition: { staggerChildren: 0.02 } } }}
-          >
-            {filtered.map(channel => (
-              <ChannelCard
-                key={channel.id}
-                channel={channel}
-                onClick={() => setSelectedChannel(channel)}
-              />
-            ))}
-          </motion.div>
+        ) : channels.length > 0 ? (
+          <>
+            <motion.div
+              className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3"
+              initial="hidden"
+              animate="visible"
+              variants={{ visible: { transition: { staggerChildren: 0.02 } } }}
+            >
+              {channels.map(channel => (
+                <ChannelCard
+                  key={`${channel.id}-${channel.slug}`}
+                  channel={channel}
+                  onClick={() => setSelectedChannel(channel)}
+                />
+              ))}
+            </motion.div>
+
+            {/* Infinite-scroll sentinel + spinner */}
+            <div ref={sentinelRef} className="flex justify-center pt-10 pb-4">
+              {loading && <Loader2 className="w-6 h-6 text-gray-500 animate-spin" />}
+              {!hasMore && channels.length > 0 && (
+                <p className="text-gray-600 text-xs">All channels loaded</p>
+              )}
+            </div>
+          </>
         ) : (
-          <div className="flex flex-col items-center justify-center py-32 text-gray-600 gap-3">
-            <Tv className="w-12 h-12 opacity-30" />
-            <p className="text-base">
-              {searchQuery ? `No channels matching "${searchQuery}"` : 'No channels available'}
-            </p>
-          </div>
+          !loading && (
+            <div className="flex flex-col items-center justify-center py-32 text-gray-600 gap-3">
+              <Tv className="w-12 h-12 opacity-30" />
+              <p className="text-base">
+                {searchQuery ? `No channels matching "${searchQuery}"` : 'No channels available'}
+              </p>
+            </div>
+          )
         )}
       </main>
 
-      {/* Redirect Modal */}
+      {/* Channel Player Modal */}
       <AnimatePresence>
         {selectedChannel && (
-          <RedirectModal
+          <ChannelPlayerModal
             channel={selectedChannel}
             onClose={() => setSelectedChannel(null)}
           />
