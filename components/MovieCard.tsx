@@ -326,7 +326,7 @@ const MovieCard: React.FC<Props> = memo(({
                     {movie.runtime
                       ? formatDuration(movie.runtime)
                       : `${movie.number_of_seasons} Season${
-                          movie.number_of_seasons > 1 ? "s" : ""
+                          (movie.number_of_seasons ?? 0) > 1 ? "s" : ""
                         }`}
                   </span>
                 ) : null}

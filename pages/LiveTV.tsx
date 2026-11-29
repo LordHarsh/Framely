@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef, useCallback } from 'react';
+import React, { useEffect, useState, useRef, useCallback, memo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import Navbar from '../components/Navbar';
 import { Play, Search, Tv, X, Loader2 } from 'lucide-react';
@@ -7,15 +7,15 @@ import { LiveChannel } from '../store/useAppStore';
 const NTV_API = 'https://ntv.st/api/get-channels';
 const PAGE_SIZE = 50;
 
-const ChannelCard: React.FC<{ channel: LiveChannel; onClick: () => void }> = ({ channel, onClick }) => {
+const ChannelCard = memo<{ channel: LiveChannel; onSelect: (c: LiveChannel) => void }>(
+  function ChannelCard({ channel, onSelect }) {
   const [imgError, setImgError] = useState(false);
+  const handleClick = useCallback(() => onSelect(channel), [onSelect, channel]);
 
   return (
-    <motion.button
-      variants={{ hidden: { opacity: 0, y: 8 }, visible: { opacity: 1, y: 0 } }}
-      transition={{ duration: 0.2 }}
-      onClick={onClick}
-      className="group relative aspect-video rounded-lg overflow-hidden cursor-pointer bg-white/5 border border-white/5 hover:border-white/20 hover:bg-white/10 transition-all duration-150 text-left"
+    <button
+      onClick={handleClick}
+      className="card-appear group relative aspect-video rounded-lg overflow-hidden cursor-pointer bg-white/5 border border-white/5 hover:border-white/20 hover:bg-white/10 transition-colors duration-150 text-left"
     >
       {channel.logoUrl && !imgError ? (
         <>
@@ -54,11 +54,10 @@ const ChannelCard: React.FC<{ channel: LiveChannel; onClick: () => void }> = ({ 
         <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
         <span className="text-[9px] font-bold text-white uppercase tracking-wide">Live</span>
       </div>
-    </motion.button>
+    </button>
   );
-};
+});
 
-/* ── Channel Player Modal ───────────────────────────────────────────────────── */
 interface ChannelPlayerModalProps {
   channel: LiveChannel;
   onClose: () => void;
@@ -159,7 +158,6 @@ const ChannelPlayerModal: React.FC<ChannelPlayerModalProps> = ({ channel, onClos
   );
 };
 
-/* ── LiveTV Page ────────────────────────────────────────────────────────────── */
 const LiveTV: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
@@ -171,13 +169,34 @@ const LiveTV: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const sentinelRef = useRef<HTMLDivElement | null>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const loadingRef = useRef(false);
   // Keep latest values accessible inside the IntersectionObserver without re-registering
   const offsetRef = useRef(0);
   const hasMoreRef = useRef(true);
   const queryRef = useRef('');
+
+  // Ref to the latest fetchPage so the sentinel observer can call it without deps
+  const fetchPageRef = useRef<(offset: number, query: string) => void>(() => {});
+
+  // Callback ref — re-attaches the IntersectionObserver whenever the sentinel node mounts/unmounts
+  const observerRef = useRef<IntersectionObserver | null>(null);
+  const sentinelRef = useCallback((node: HTMLDivElement | null) => {
+    if (observerRef.current) {
+      observerRef.current.disconnect();
+      observerRef.current = null;
+    }
+    if (!node) return;
+    observerRef.current = new IntersectionObserver(
+      (entries) => {
+        if (entries[0].isIntersecting && hasMoreRef.current && !loadingRef.current) {
+          fetchPageRef.current(offsetRef.current, queryRef.current);
+        }
+      },
+      { rootMargin: '0px 0px 1500px 0px' }
+    );
+    observerRef.current.observe(node);
+  }, []); // stable — reads everything through refs
 
   // Sync refs whenever state changes
   useEffect(() => { offsetRef.current = offset; }, [offset]);
@@ -242,28 +261,16 @@ const LiveTV: React.FC = () => {
     }
   }, []);
 
+  // Keep fetchPageRef pointing at the latest fetchPage
+  fetchPageRef.current = fetchPage;
+
   // Initial fetch when query is settled
   useEffect(() => {
     fetchPage(0, debouncedQuery);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [debouncedQuery]);
 
-  // Infinite scroll — registered once; reads latest values via refs
-  useEffect(() => {
-    const el = sentinelRef.current;
-    if (!el) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[0].isIntersecting && hasMoreRef.current && !loadingRef.current) {
-          fetchPage(offsetRef.current, queryRef.current);
-        }
-      },
-      { rootMargin: '400px' }
-    );
-    observer.observe(el);
-    return () => observer.disconnect();
-    // fetchPage is stable (no deps), so this only runs once on mount
-  }, [fetchPage]);
+
 
   return (
     <div
@@ -313,24 +320,27 @@ const LiveTV: React.FC = () => {
           </div>
         ) : channels.length > 0 ? (
           <>
-            <motion.div
+            <div
               className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3"
-              initial="hidden"
-              animate="visible"
-              variants={{ visible: { transition: { staggerChildren: 0.02 } } }}
             >
-              {channels.map(channel => (
+              {channels.map((channel) => (
                 <ChannelCard
                   key={`${channel.id}-${channel.slug}`}
                   channel={channel}
-                  onClick={() => setSelectedChannel(channel)}
+                  onSelect={setSelectedChannel}
                 />
               ))}
-            </motion.div>
+            </div>
 
-            {/* Infinite-scroll sentinel + spinner */}
-            <div ref={sentinelRef} className="flex justify-center pt-10 pb-4">
-              {loading && <Loader2 className="w-6 h-6 text-gray-500 animate-spin" />}
+            <div
+              ref={sentinelRef}
+              className="invisible h-0 overflow-hidden"
+              aria-hidden="true"
+            />
+
+            {/* Loading spinner / end-of-list indicator */}
+            <div className="flex justify-center pt-10 pb-4">
+              {loading && channels.length > 0 && <Loader2 className="w-6 h-6 text-gray-500 animate-spin" />}
               {!hasMore && channels.length > 0 && (
                 <p className="text-gray-600 text-xs">All channels loaded</p>
               )}

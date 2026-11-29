@@ -373,7 +373,7 @@ const MoreInfoModal: React.FC = () => {
                   {selectedMovie.runtime
                     ? formatDuration(selectedMovie.runtime)
                     : `${selectedMovie.number_of_seasons} Season${
-                        selectedMovie.number_of_seasons > 1 ? "s" : ""
+                        (selectedMovie.number_of_seasons ?? 0) > 1 ? "s" : ""
                       }`}
                 </span>
               ) : null}
