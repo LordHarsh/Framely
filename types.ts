@@ -91,6 +91,8 @@ export interface RowProps {
   loading: boolean;
   isLargeRow?: boolean;
   watchPathPrefix?: string;
+  hideCardTitle?: boolean;
+  disableTrailer?: boolean;
 }
 
 export interface BannerProps {

@@ -25,6 +25,8 @@ interface Props {
   isGrid?: boolean;
   rowKey?: string;
   watchPathPrefix?: string;
+  hideTitle?: boolean;
+  disableTrailer?: boolean;
 }
 
 // Static animation configs - defined OUTSIDE component to prevent re-creation
@@ -82,6 +84,8 @@ const MovieCard: React.FC<Props> = memo(({
   isGrid = false,
   rowKey = 'default',
   watchPathPrefix = '/watch',
+  hideTitle = false,
+  disableTrailer = false,
 }) => {
   const [isMuted, setIsMuted] = useState(true);
   const [player, setPlayer] = useState<any>(null);
@@ -105,8 +109,8 @@ const MovieCard: React.FC<Props> = memo(({
   const hoverKey = `${rowKey}-${movie.id}`;
   const isHovered = hoveredMovieId === hoverKey;
   
-  // LAZY: Only fetch trailer when card is hovered
-  const { trailer } = useTrailer(movie, isHovered);
+  // LAZY: Only fetch trailer when card is hovered (and trailers are enabled)
+  const { trailer } = useTrailer(movie, !disableTrailer && isHovered);
   
   // Detect desktop for hover behavior - compute once
   const [isDesktop] = useState(() => 
@@ -115,14 +119,14 @@ const MovieCard: React.FC<Props> = memo(({
 
   // Delay YouTube iframe loading to prevent jank
   useEffect(() => {
-    if (isHovered && trailer) {
+    if (!disableTrailer && isHovered && trailer) {
       youtubeDelayRef.current = setTimeout(() => setShowYouTube(true), 100);
     } else {
       clearTimeout(youtubeDelayRef.current);
       setShowYouTube(false);
     }
     return () => clearTimeout(youtubeDelayRef.current);
-  }, [isHovered, trailer]);
+  }, [disableTrailer, isHovered, trailer]);
 
   // Cleanup on unmount
   useEffect(() => {
@@ -247,7 +251,7 @@ const MovieCard: React.FC<Props> = memo(({
       >
         <div className={`relative w-full h-full rounded-md overflow-hidden ${isHovered ? "rounded-b-none shadow-md" : ""}`}>
           <div className="w-full h-full relative">
-            {showYouTube && trailer ? (
+            {!disableTrailer && showYouTube && trailer ? (
               <div className="w-full h-full absolute inset-0 bg-black">
                 <Suspense fallback={<div className="w-full h-full bg-black" />}>
                   <YouTube
@@ -284,7 +288,7 @@ const MovieCard: React.FC<Props> = memo(({
             )}
           </div>
 
-          {(!isHovered || !trailer) && (
+          {!hideTitle && (!isHovered || disableTrailer || !trailer) && (
             <div className="absolute bottom-0 left-0 w-full p-4 bg-gradient-to-t from-black via-black/40 to-transparent flex items-end justify-center h-1/2">
               {logoPath ? (
                 <img src={getImageUrl(logoPath, "w500")} alt="Logo" className="w-3/4 max-h-14 object-contain mb-1 drop-shadow-lg" />

@@ -11,6 +11,8 @@ const Row: React.FC<RowProps> = ({
   loading,
   isLargeRow = false,
   watchPathPrefix,
+  hideCardTitle = false,
+  disableTrailer = false,
 }) => {
   const rowRef = useRef<HTMLDivElement>(null);
   const [isMoved, setIsMoved] = useState(false);
@@ -88,6 +90,8 @@ const Row: React.FC<RowProps> = ({
                   total={safeMovies.length}
                   rowKey={sectionId}
                   watchPathPrefix={watchPathPrefix}
+                  hideTitle={hideCardTitle}
+                  disableTrailer={disableTrailer}
                 />
               ))}
         </div>

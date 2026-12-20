@@ -1,8 +1,39 @@
 import React, { useEffect, useState, useRef, useCallback, memo } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import Navbar from '../components/Navbar';
-import { Play, Search, Tv, X, Loader2 } from 'lucide-react';
+import IptvSection from '../components/IptvSection';
+import { Globe, Play, Search, Tv, X, Loader2 } from 'lucide-react';
 import { LiveChannel } from '../store/useAppStore';
+
+type LiveSection = 'featured' | 'iptv-org';
+
+const SECTION_TRANSITION = {
+  duration: 0.26,
+  ease: [0.22, 1, 0.36, 1] as const,
+};
+
+const SECTION_VARIANTS = {
+  enter: (direction: number) => ({
+    opacity: 0,
+    x: direction * 24,
+  }),
+  center: {
+    opacity: 1,
+    x: 0,
+  },
+  exit: (direction: number) => ({
+    opacity: 0,
+    x: direction * -24,
+  }),
+};
+
+const PILL_SPRING = {
+  type: 'spring' as const,
+  stiffness: 420,
+  damping: 34,
+  mass: 0.8,
+};
 
 const NTV_API = 'https://ntv.st/api/get-channels';
 const PAGE_SIZE = 50;
@@ -159,6 +190,11 @@ const ChannelPlayerModal: React.FC<ChannelPlayerModalProps> = ({ channel, onClos
 };
 
 const LiveTV: React.FC = () => {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const activeSection: LiveSection =
+    searchParams.get('section') === 'iptv-org' ? 'iptv-org' : 'featured';
+  const [direction, setDirection] = useState<number>(activeSection === 'iptv-org' ? 1 : -1);
+
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [selectedChannel, setSelectedChannel] = useState<LiveChannel | null>(null);
@@ -171,10 +207,21 @@ const LiveTV: React.FC = () => {
 
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const loadingRef = useRef(false);
+  const loadedQueryRef = useRef<string | null>(null);
   // Keep latest values accessible inside the IntersectionObserver without re-registering
   const offsetRef = useRef(0);
   const hasMoreRef = useRef(true);
   const queryRef = useRef('');
+
+  const handleSectionChange = useCallback(
+    (section: LiveSection) => {
+      if (section === activeSection) return;
+      setDirection(section === 'iptv-org' ? 1 : -1);
+      setSelectedChannel(null);
+      setSearchParams(section === 'iptv-org' ? { section: 'iptv-org' } : {}, { replace: true });
+    },
+    [activeSection, setSearchParams],
+  );
 
   // Ref to the latest fetchPage so the sentinel observer can call it without deps
   const fetchPageRef = useRef<(offset: number, query: string) => void>(() => {});
@@ -264,11 +311,14 @@ const LiveTV: React.FC = () => {
   // Keep fetchPageRef pointing at the latest fetchPage
   fetchPageRef.current = fetchPage;
 
-  // Initial fetch when query is settled
+  // Fetch when the featured section is active and the settled query has not been loaded yet
   useEffect(() => {
+    if (activeSection !== 'featured') return;
+    if (loadedQueryRef.current === debouncedQuery) return;
+    loadedQueryRef.current = debouncedQuery;
     fetchPage(0, debouncedQuery);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [debouncedQuery]);
+  }, [activeSection, debouncedQuery]);
 
 
 
@@ -284,78 +334,171 @@ const LiveTV: React.FC = () => {
 
       <main className="relative z-10 pt-24 md:pt-32 px-4 md:px-14 pb-24">
         {/* Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">
-          <div className="flex items-center gap-3">
-            <span className="w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse flex-shrink-0" />
-            <h1 className="text-2xl md:text-3xl font-bold text-white">Live TV</h1>
-            {channels.length > 0 && (
-              <span className="text-gray-500 text-sm">({channels.length}{hasMore ? '+' : ''})</span>
-            )}
+        <div className="flex flex-col gap-5 mb-8">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <span className="w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse flex-shrink-0" />
+              <h1 className="text-2xl md:text-3xl font-bold text-white">Live TV</h1>
+              <AnimatePresence mode="wait" initial={false}>
+                {activeSection === 'featured' && channels.length > 0 && (
+                  <motion.span
+                    key="featured-count"
+                    initial={{ opacity: 0, y: 4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -4 }}
+                    transition={{ duration: 0.18 }}
+                    className="text-gray-500 text-sm"
+                  >
+                    ({channels.length}{hasMore ? '+' : ''})
+                  </motion.span>
+                )}
+              </AnimatePresence>
+            </div>
+
+            <AnimatePresence mode="wait" initial={false}>
+              {activeSection === 'featured' && (
+                <motion.div
+                  key="featured-search"
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -6 }}
+                  transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                  className="relative w-full sm:w-64"
+                >
+                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
+                  <input
+                    type="text"
+                    placeholder="Search channels…"
+                    value={searchQuery}
+                    onChange={e => setSearchQuery(e.target.value)}
+                    className="w-full bg-white/5 border border-white/10 text-white rounded-full py-2 pl-9 pr-4 text-sm placeholder:text-gray-500 focus:outline-none focus:border-white/30 transition"
+                  />
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
 
-          <div className="relative w-full sm:w-64">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
-            <input
-              type="text"
-              placeholder="Search channels…"
-              value={searchQuery}
-              onChange={e => setSearchQuery(e.target.value)}
-              className="w-full bg-white/5 border border-white/10 text-white rounded-full py-2 pl-9 pr-4 text-sm placeholder:text-gray-500 focus:outline-none focus:border-white/30 transition"
-            />
+          {/* Section switcher with sliding active pill */}
+          <div
+            role="tablist"
+            aria-label="Live TV sections"
+            className="inline-flex self-start items-center gap-1 p-1 rounded-full bg-white/5 border border-white/10"
+          >
+            {(
+              [
+                { id: 'featured', label: 'Live Channels', Icon: Tv },
+                { id: 'iptv-org', label: 'Public IPTV', Icon: Globe },
+              ] as const
+            ).map(({ id, label, Icon }) => {
+              const isSelected = activeSection === id;
+              return (
+                <button
+                  key={id}
+                  role="tab"
+                  aria-selected={isSelected}
+                  onClick={() => handleSectionChange(id)}
+                  className={`relative inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs sm:text-sm transition-colors duration-150 cursor-pointer ${
+                    isSelected
+                      ? 'text-white font-semibold'
+                      : 'text-[#e5e5e5] font-medium hover:text-white'
+                  }`}
+                >
+                  {isSelected && (
+                    <motion.span
+                      layoutId="live-section-pill"
+                      transition={PILL_SPRING}
+                      className="absolute inset-0 rounded-full bg-[#7d7c7c]/70 shadow-sm"
+                    />
+                  )}
+                  <span className="relative z-10 inline-flex items-center gap-1.5">
+                    <Icon className="w-3.5 h-3.5" />
+                    {label}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </div>
 
-        {error && (
-          <div className="bg-red-900/20 border border-red-500/40 rounded-lg p-4 mb-6 text-red-300 text-sm">
-            {error}
-          </div>
-        )}
-
-        {channels.length === 0 && loading ? (
-          /* Skeleton placeholders on first load */
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3">
-            {[...Array(24)].map((_, i) => (
-              <div key={i} className="aspect-video bg-white/5 animate-pulse rounded-lg" />
-            ))}
-          </div>
-        ) : channels.length > 0 ? (
-          <>
-            <div
-              className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3"
+        <AnimatePresence mode="wait" custom={direction} initial={false}>
+          {activeSection === 'iptv-org' ? (
+            <motion.div
+              key="iptv-org"
+              role="tabpanel"
+              custom={direction}
+              variants={SECTION_VARIANTS}
+              initial="enter"
+              animate="center"
+              exit="exit"
+              transition={SECTION_TRANSITION}
             >
-              {channels.map((channel) => (
-                <ChannelCard
-                  key={`${channel.id}-${channel.slug}`}
-                  channel={channel}
-                  onSelect={setSelectedChannel}
-                />
-              ))}
-            </div>
-
-            <div
-              ref={sentinelRef}
-              className="invisible h-0 overflow-hidden"
-              aria-hidden="true"
-            />
-
-            {/* Loading spinner / end-of-list indicator */}
-            <div className="flex justify-center pt-10 pb-4">
-              {loading && channels.length > 0 && <Loader2 className="w-6 h-6 text-gray-500 animate-spin" />}
-              {!hasMore && channels.length > 0 && (
-                <p className="text-gray-600 text-xs">All channels loaded</p>
+              <IptvSection />
+            </motion.div>
+          ) : (
+            <motion.div
+              key="featured"
+              role="tabpanel"
+              custom={direction}
+              variants={SECTION_VARIANTS}
+              initial="enter"
+              animate="center"
+              exit="exit"
+              transition={SECTION_TRANSITION}
+            >
+              {error && (
+                <div className="bg-red-900/20 border border-red-500/40 rounded-lg p-4 mb-6 text-red-300 text-sm">
+                  {error}
+                </div>
               )}
-            </div>
-          </>
-        ) : (
-          !loading && (
-            <div className="flex flex-col items-center justify-center py-32 text-gray-600 gap-3">
-              <Tv className="w-12 h-12 opacity-30" />
-              <p className="text-base">
-                {searchQuery ? `No channels matching "${searchQuery}"` : 'No channels available'}
-              </p>
-            </div>
-          )
-        )}
+
+              {channels.length === 0 && loading ? (
+                /* Skeleton placeholders on first load */
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3">
+                  {[...Array(24)].map((_, i) => (
+                    <div key={i} className="aspect-video bg-white/5 animate-pulse rounded-lg" />
+                  ))}
+                </div>
+              ) : channels.length > 0 ? (
+                <>
+                  <div
+                    className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3"
+                  >
+                    {channels.map((channel) => (
+                      <ChannelCard
+                        key={`${channel.id}-${channel.slug}`}
+                        channel={channel}
+                        onSelect={setSelectedChannel}
+                      />
+                    ))}
+                  </div>
+
+                  <div
+                    ref={sentinelRef}
+                    className="invisible h-0 overflow-hidden"
+                    aria-hidden="true"
+                  />
+
+                  {/* Loading spinner / end-of-list indicator */}
+                  <div className="flex justify-center pt-10 pb-4">
+                    {loading && channels.length > 0 && <Loader2 className="w-6 h-6 text-gray-500 animate-spin" />}
+                    {!hasMore && channels.length > 0 && (
+                      <p className="text-gray-600 text-xs">All channels loaded</p>
+                    )}
+                  </div>
+                </>
+              ) : (
+                !loading && (
+                  <div className="flex flex-col items-center justify-center py-32 text-gray-600 gap-3">
+                    <Tv className="w-12 h-12 opacity-30" />
+                    <p className="text-base">
+                      {searchQuery ? `No channels matching "${searchQuery}"` : 'No channels available'}
+                    </p>
+                  </div>
+                )
+              )}
+            </motion.div>
+          )}
+        </AnimatePresence>
       </main>
 
       {/* Channel Player Modal */}

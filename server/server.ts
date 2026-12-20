@@ -8,6 +8,7 @@ import helmet from 'helmet';
 import { rateLimit } from 'express-rate-limit';
 import { liveScheduleHandler } from './liveScheduleHandler.js';
 import { liveEmbedHandler } from './liveEmbedHandler.js';
+import { hlsProxyHandler } from './hlsProxyHandler.js';
 
 // Load .env for local development (not used in Vercel)
 // override: true ensures server/.env values take precedence over any root .env
@@ -517,9 +518,10 @@ app.use('/api/tmdb', validateApiKey, async (req: Request, res: Response) => {
   }
 });
 
-// ── Live TV Schedule & Embed Resolver ────────────────────────────────────────
+// ── Live TV Schedule, Embed Resolver & HLS Proxy ─────────────────────────────
 app.get('/api/live-schedule', liveScheduleHandler);
 app.get('/api/live-embed', liveEmbedHandler);
+app.all('/api/hls-proxy', hlsProxyHandler);
 
 // ── Player Proxy ──────────────────────────────────────────────────────────────
 const PROXY_ALLOWED_ORIGINS = ['https://ntv.st', 'https://vidcdn.vip', 'https://nxsha.space'];
