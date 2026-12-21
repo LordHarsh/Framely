@@ -323,7 +323,22 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return res.status(200).send(rewritten);
     }
 
-    const body = await readBodyWithLimit(upstream, MAX_SEGMENT_BYTES);
+    // fetch() decodes Content-Encoding, so the upstream length only fits an identity body
+    const length = upstream.headers.has('content-encoding')
+      ? null
+      : upstream.headers.get('content-length');
+    if (Number(length) > MAX_SEGMENT_BYTES) {
+      await upstream.body?.cancel();
+      throw new Error('Upstream response too large');
+    }
+
+    const reader = upstream.body?.getReader();
+    // Stop pulling from the origin once the viewer is gone or the response was cut
+    res.on('close', () => reader?.cancel().catch(() => {}));
+    if (res.destroyed) await reader?.cancel();
+    // A failure before the first chunk is still answered with JSON by the catch below
+    let chunk = await reader?.read();
+
     res.status(upstream.status);
     upstream.headers.forEach((value, key) => {
       if (!STRIP_RESPONSE_HEADERS.has(key.toLowerCase())) {
@@ -335,8 +350,23 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }
     });
     res.setHeader('Cache-Control', 'public, max-age=30');
-    return res.send(body);
+    // res.send(buffer) used to fill in both
+    if (!res.getHeader('content-type')) res.setHeader('Content-Type', 'application/octet-stream');
+    if (length) res.setHeader('Content-Length', length);
+
+    // Relay chunks as they arrive. Writes do not wait for a slow viewer, so the origin is still
+    // read within FETCH_TIMEOUT_MS and at most one copy of the segment waits in memory
+    let sent = 0;
+    while (chunk && !chunk.done) {
+      sent += chunk.value.byteLength;
+      if (sent > MAX_SEGMENT_BYTES) throw new Error('Upstream response too large');
+      res.write(chunk.value);
+      chunk = await reader?.read();
+    }
+    return res.end();
   } catch (err: unknown) {
+    // Part of a segment already went out, so the only signal left is a cut connection
+    if (res.headersSent) return res.destroy();
     const message = err instanceof Error ? err.message : 'Failed to proxy HLS stream';
     const isBadRequest =
       message.includes('Invalid URL') ||
