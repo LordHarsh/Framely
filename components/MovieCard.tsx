@@ -76,6 +76,11 @@ const MOTION_DIV_STYLE = {
   height: "100%",
 };
 
+// A few pulses cover a normal image load. Lazy images in the hidden part of a
+// row only load once scrolled into view, and an endless pulse until then keeps
+// the page from going idle.
+const PLACEHOLDER_STYLE = { animationIterationCount: 3 };
+
 const MovieCard: React.FC<Props> = memo(({
   movie,
   isLargeRow = false,
@@ -273,7 +278,7 @@ const MovieCard: React.FC<Props> = memo(({
               </div>
             ) : (
               <>
-                {!isImageLoaded && <div className="absolute inset-0 bg-[#2a2a2a] animate-pulse rounded-md" />}
+                {!isImageLoaded && <div className="absolute inset-0 bg-[#2a2a2a] animate-pulse rounded-md" style={PLACEHOLDER_STYLE} />}
                 <motion.img
                   initial={INITIAL_OPACITY}
                   animate={imageAnimateStyle}
