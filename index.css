@@ -90,7 +90,9 @@ body {
 }
 
 .card-appear {
-  animation: card-appear 0.18s ease-out both;
-  will-change: transform, opacity;
+  /* Hundreds of cards can be mounted, so nothing may outlive this animation:
+     will-change or a forwards fill would keep a compositor layer per card
+     (the LIVE dot on the cards is static for the same reason). */
+  animation: card-appear 0.18s ease-out backwards;
 }
 

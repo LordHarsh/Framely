@@ -73,7 +73,7 @@ const IptvChannelCard = memo<{ channel: IptvChannel; onSelect: (c: IptvChannel) 
         </div>
 
         <div className="absolute top-1.5 right-1.5 flex items-center gap-1 bg-red-600/80 rounded-full px-1.5 py-0.5">
-          <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+          <span className="w-1.5 h-1.5 rounded-full bg-white" />
           <span className="text-[9px] font-bold text-white uppercase tracking-wide">Live</span>
         </div>
       </button>
