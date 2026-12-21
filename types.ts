@@ -96,6 +96,7 @@ export interface RowProps {
 }
 
 export interface BannerProps {
-  movie: Movie | null;
+  movies?: Movie[];
+  movie?: Movie | null;
   loading: boolean;
 }

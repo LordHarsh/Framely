@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import Navbar from '../components/Navbar';
 import Banner from '../components/Banner';
 import Row from '../components/Row';
@@ -123,6 +123,8 @@ const Browse: React.FC<BrowseProps> = ({ category }) => {
     fetchData();
   }, [fetchData]);
 
+  const bannerMovies = useMemo(() => data.trending.slice(0, 6), [data.trending]);
+
   // Show error page if there's an error or if not loading and data is empty
   const hasNoData = !loading && 
     data.trending.length === 0 && 
@@ -137,17 +139,11 @@ const Browse: React.FC<BrowseProps> = ({ category }) => {
     );
   }
 
-  // Select a random movie for the banner
-  const bannerMovie =
-    data.trending.length > 0
-      ? data.trending[Math.floor(Math.random() * data.trending.length)]
-      : null;
-
   return (
     <div className="relative min-h-screen bg-[#141414] lg:min-h-[140vh]">
       <Navbar />
       <main className="relative pt-20 md:pt-24 pb-8 lg:space-y-6">
-        <Banner movie={bannerMovie} loading={loading} />
+        <Banner movies={bannerMovies} loading={loading} />
         
         <section className="space-y-0 relative z-20">
             {category === 'tv' && (
