@@ -2,6 +2,10 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
 import dns from 'node:dns/promises';
 import net from 'node:net';
 
+// @vercel/node turns on response streaming only for a function whose config asks for it;
+// without it Vercel may hold the whole relayed segment before sending it on
+export const config = { supportsResponseStreaming: true };
+
 const MAX_REDIRECTS = 5;
 const FETCH_TIMEOUT_MS = 12000;
 const MAX_PLAYLIST_BYTES = 2 * 1024 * 1024; // 2 MB
