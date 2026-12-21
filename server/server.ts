@@ -223,8 +223,10 @@ app.get('/api/movies/homepage', validateApiKey, async (req: Request, res: Respon
       ...(finalData.hindiMovies || []),
     ].sort(() => Math.random() - 0.5);
 
-    // Cleanup intermediate keys if desired, or keep them. keeping them is fine/safer.
-    // We send 'upcomingMovies' and 'upcomingTV' too, but frontend will likely just use 'upcoming'
+    // The client renders the combined lists above; don't send their inputs a second time.
+    for (const key of ['upcomingMovies', 'upcomingTV', 'hindiMovies']) {
+      delete finalData[key];
+    }
 
     res.json(finalData);
 

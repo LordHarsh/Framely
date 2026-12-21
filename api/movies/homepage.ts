@@ -146,6 +146,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       ...(finalData.japaneseTV || [])
     ].sort(() => Math.random() - 0.5);
 
+    // The client renders the combined lists above; don't send their inputs a second time.
+    for (const key of ['upcomingMovies', 'upcomingTV', 'hindiMovies', 'hindiTV', 'koreanMovies', 'koreanTV', 'japaneseMovies', 'japaneseTV']) {
+      delete finalData[key];
+    }
+
     log('✅ Homepage data ready (optimized)');
     return res.status(200).json(finalData);
   } catch (error: any) {
