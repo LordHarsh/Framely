@@ -19,6 +19,16 @@ const TMDB_BASE_URL = 'https://api.themoviedb.org/3';
 // Number of items per category to fetch full details for (visible on initial render)
 const ITEMS_TO_ENRICH = 6;
 
+// TMDB's append_to_response=images returns every poster, backdrop and logo of a title in every
+// language: hundreds of records per title, and most of this endpoint's response. The client only
+// ever uses one logo (the English one, otherwise the first), so that is the one we forward.
+function keepOnlyUsedImages(detail: any) {
+  if (!detail?.images) return detail;
+  const logos: any[] = detail.images.logos || [];
+  const logo = logos.find((l) => l.iso_639_1 === 'en') || logos[0];
+  return { ...detail, images: { logos: logo ? [logo] : [] } };
+}
+
 // Helper function to enrich items with details (images only - videos/credits not needed for initial render)
 async function enrichWithDetails(items: any[], type: 'tv' | 'movie', limit: number = ITEMS_TO_ENRICH): Promise<any[]> {
   // Only enrich first N items (visible on initial viewport)
@@ -42,7 +52,7 @@ async function enrichWithDetails(items: any[], type: 'tv' | 'movie', limit: numb
   const details = await Promise.all(detailPromises);
   const detailsMap = new Map();
   details.forEach(detail => {
-    if (detail) detailsMap.set(detail.id, detail);
+    if (detail) detailsMap.set(detail.id, keepOnlyUsedImages(detail));
   });
 
   // Return all items, but only first N are enriched with details

@@ -115,6 +115,16 @@ app.get('/api/health', (req: Request, res: Response) => {
   });
 });
 
+// TMDB's append_to_response=images returns every poster, backdrop and logo of a title in every
+// language: hundreds of records per title, and most of this endpoint's response. The client only
+// ever uses one logo (the English one, otherwise the first), so that is the one we forward.
+function keepOnlyUsedImages(detail: any) {
+  if (!detail?.images) return detail;
+  const logos: any[] = detail.images.logos || [];
+  const logo = logos.find((l) => l.iso_639_1 === 'en') || logos[0];
+  return { ...detail, images: { logos: logo ? [logo] : [] } };
+}
+
 // Endpoint to fetch ALL homepage data in one go
 app.get('/api/movies/homepage', validateApiKey, async (req: Request, res: Response) => {
   try {
@@ -193,7 +203,7 @@ app.get('/api/movies/homepage', validateApiKey, async (req: Request, res: Respon
     const detailsResults = await Promise.all(detailPromises);
     const detailsMap = new Map();
     detailsResults.forEach(detail => {
-        if (detail) detailsMap.set(detail.id, detail);
+        if (detail) detailsMap.set(detail.id, keepOnlyUsedImages(detail));
     });
 
     // 4. Hydrate lists with full details
@@ -270,7 +280,7 @@ async function enrichWithDetails(items: any[], type: 'tv' | 'movie', limit: numb
   const details = await Promise.all(detailPromises);
   const detailsMap = new Map();
   details.forEach(detail => {
-    if (detail) detailsMap.set(detail.id, detail);
+    if (detail) detailsMap.set(detail.id, keepOnlyUsedImages(detail));
   });
 
   return items.map(item => detailsMap.get(item.id) || item);
