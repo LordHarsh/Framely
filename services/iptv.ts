@@ -400,16 +400,47 @@ export async function fetchFullIptvCatalog(): Promise<IptvCatalog> {
   return buildCatalog(channels, streams, logos);
 }
 
+// The server names countries with its runtime's ICU data, which can differ from the browser's
+// (Node says "Hong Kong SAR China" where Chrome says "Hong Kong"). Name them here instead, so
+// cards, the country list and search match what the in-browser build shows.
+function withBrowserCountryName<T extends IptvCard>(card: T): T {
+  if (!card.country) return card;
+  const countryName = getCountryName(card.country);
+  if (countryName === card.countryName) return card;
+
+  // searchText joins name, alt names, network, code, country name and categories
+  const code = card.country.toLowerCase();
+  const serverPart = `${code} ${card.countryName.toLowerCase()}`;
+  const at = card.searchText.lastIndexOf(serverPart);
+  const searchText =
+    at < 0
+      ? card.searchText
+      : `${card.searchText.slice(0, at)}${code} ${countryName.toLowerCase()}${card.searchText.slice(at + serverPart.length)}`;
+  return { ...card, countryName, searchText };
+}
+
+function withBrowserCountryNames(view: IptvCatalogView): IptvCatalogView {
+  return {
+    ...view,
+    channels: view.channels.map((card) => withBrowserCountryName(card)),
+    countries: view.countries
+      .map((option) => ({ ...option, name: getCountryName(option.code) }))
+      .sort((a, b) => a.name.localeCompare(b.name)),
+  };
+}
+
 async function fetchCatalogView(part: IptvCatalogPart): Promise<IptvCatalogView> {
   let view: IptvCatalogView;
   try {
     view = await fetchJsonWithTimeout<IptvCatalogView>(`${IPTV_CATALOG_URL}?part=${part}`);
     if (
       !Array.isArray(view.channels) ||
+      !Array.isArray(view.countries) ||
       (part === 'index' && view.channels.length < view.totalChannels)
     ) {
       throw new Error(`Unexpected response from ${IPTV_CATALOG_URL}`);
     }
+    view = withBrowserCountryNames(view);
   } catch {
     // No working endpoint (static hosting, a deployment without the function, an outage):
     // build the whole catalogue in the browser, as before.
@@ -465,5 +496,5 @@ export async function fetchIptvChannel(card: IptvCard): Promise<IptvChannel> {
   if (!Array.isArray(channel.streams)) {
     throw new Error(`Unexpected response from ${IPTV_CATALOG_URL}`);
   }
-  return channel;
+  return withBrowserCountryName(channel);
 }
