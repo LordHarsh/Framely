@@ -1,6 +1,7 @@
 export const IPTV_CHANNELS_URL = 'https://iptv-org.github.io/api/channels.json';
 export const IPTV_STREAMS_URL = 'https://iptv-org.github.io/api/streams.json';
 export const IPTV_LOGOS_URL = 'https://iptv-org.github.io/api/logos.json';
+export const IPTV_CATALOG_URL = '/api/iptv-catalog';
 
 const CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
 const FETCH_TIMEOUT_MS = 25000;
@@ -90,8 +91,30 @@ export interface IptvCatalog {
   fetchedAt: number;
 }
 
-let cachedCatalog: IptvCatalog | null = null;
-let inflightPromise: Promise<IptvCatalog> | null = null;
+// What a channel card, the filters and the search read
+export type IptvCard = Pick<
+  IptvChannel,
+  | 'id'
+  | 'name'
+  | 'country'
+  | 'countryName'
+  | 'categories'
+  | 'logoUrl'
+  | 'bestQuality'
+  | 'searchText'
+>;
+
+// The catalogue as /api/iptv-catalog serves it: `channels` holds the first cards (part=first)
+// or all of them (part=index), and `totalChannels` tells the two apart.
+export interface IptvCatalogView extends Omit<IptvCatalog, 'channels'> {
+  channels: IptvCard[];
+  totalChannels: number;
+}
+
+type IptvCatalogPart = 'first' | 'index';
+
+let cachedCatalog: IptvCatalogView | null = null;
+const inflightPromises = new Map<IptvCatalogPart, Promise<IptvCatalogView>>();
 const failedStreamUrls = new Set<string>();
 
 export function markStreamFailed(url: string): void {
@@ -365,38 +388,82 @@ function buildCatalog(
   };
 }
 
-export function getCachedIptvCatalog(): IptvCatalog | null {
+// Downloads the three iptv-org dumps and joins them. /api/iptv-catalog runs this on the server
+// (cached there and on the CDN); the browser only runs it when that endpoint is unavailable.
+export async function fetchFullIptvCatalog(): Promise<IptvCatalog> {
+  const [channels, streams, logos] = await Promise.all([
+    fetchJsonWithTimeout<RawIptvChannel[]>(IPTV_CHANNELS_URL),
+    fetchJsonWithTimeout<RawIptvStream[]>(IPTV_STREAMS_URL),
+    fetchJsonWithTimeout<RawIptvLogo[]>(IPTV_LOGOS_URL).catch(() => [] as RawIptvLogo[]),
+  ]);
+
+  return buildCatalog(channels, streams, logos);
+}
+
+async function fetchCatalogView(part: IptvCatalogPart): Promise<IptvCatalogView> {
+  let view: IptvCatalogView;
+  try {
+    view = await fetchJsonWithTimeout<IptvCatalogView>(`${IPTV_CATALOG_URL}?part=${part}`);
+    if (
+      !Array.isArray(view.channels) ||
+      (part === 'index' && view.channels.length < view.totalChannels)
+    ) {
+      throw new Error(`Unexpected response from ${IPTV_CATALOG_URL}`);
+    }
+  } catch {
+    // No working endpoint (static hosting, a deployment without the function, an outage):
+    // build the whole catalogue in the browser, as before.
+    const catalog = await fetchFullIptvCatalog();
+    view = { ...catalog, totalChannels: catalog.channels.length };
+  }
+
+  // The cache TTL counts from when this browser got the catalogue, not from the server's build
+  return { ...view, fetchedAt: Date.now() };
+}
+
+export function getCachedIptvCatalog(): IptvCatalogView | null {
   if (cachedCatalog && Date.now() - cachedCatalog.fetchedAt < CACHE_TTL_MS) {
     return cachedCatalog;
   }
   return null;
 }
 
-export async function fetchIptvCatalog(force = false): Promise<IptvCatalog> {
+// `full` asks for every card (part=index) instead of only the first ones (part=first)
+export async function fetchIptvCatalog(force = false, full = false): Promise<IptvCatalogView> {
+  const part: IptvCatalogPart = full ? 'index' : 'first';
   if (!force) {
     const fresh = getCachedIptvCatalog();
-    if (fresh) return fresh;
-    if (inflightPromise) return inflightPromise;
+    if (fresh && (!full || fresh.channels.length >= fresh.totalChannels)) return fresh;
+    const inflight = inflightPromises.get(part);
+    if (inflight) return inflight;
   }
 
   const promise = (async () => {
-    const [channels, streams, logos] = await Promise.all([
-      fetchJsonWithTimeout<RawIptvChannel[]>(IPTV_CHANNELS_URL),
-      fetchJsonWithTimeout<RawIptvStream[]>(IPTV_STREAMS_URL),
-      fetchJsonWithTimeout<RawIptvLogo[]>(IPTV_LOGOS_URL).catch(() => [] as RawIptvLogo[]),
-    ]);
-
-    const catalog = buildCatalog(channels, streams, logos);
+    const catalog = await fetchCatalogView(part);
     cachedCatalog = catalog;
     return catalog;
   })();
 
-  inflightPromise = promise;
+  inflightPromises.set(part, promise);
   try {
     return await promise;
   } finally {
-    if (inflightPromise === promise) {
-      inflightPromise = null;
+    if (inflightPromises.get(part) === promise) {
+      inflightPromises.delete(part);
     }
   }
+}
+
+// A complete channel, with its streams in failover order, for the player
+export async function fetchIptvChannel(card: IptvCard): Promise<IptvChannel> {
+  // The first cards, and every card of a client-side build, are complete channels already
+  if ('streams' in card) return card as IptvChannel;
+
+  const channel = await fetchJsonWithTimeout<IptvChannel>(
+    `${IPTV_CATALOG_URL}?part=channel&id=${encodeURIComponent(card.id)}`,
+  );
+  if (!Array.isArray(channel.streams)) {
+    throw new Error(`Unexpected response from ${IPTV_CATALOG_URL}`);
+  }
+  return channel;
 }

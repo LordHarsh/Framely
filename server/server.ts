@@ -9,6 +9,7 @@ import { rateLimit } from 'express-rate-limit';
 import { liveScheduleHandler } from './liveScheduleHandler.js';
 import { liveEmbedHandler } from './liveEmbedHandler.js';
 import { hlsProxyHandler } from './hlsProxyHandler.js';
+import { iptvCatalogHandler } from './iptvCatalogHandler.js';
 
 // Load .env for local development (not used in Vercel)
 // override: true ensures server/.env values take precedence over any root .env
@@ -522,6 +523,7 @@ app.use('/api/tmdb', validateApiKey, async (req: Request, res: Response) => {
 app.get('/api/live-schedule', liveScheduleHandler);
 app.get('/api/live-embed', liveEmbedHandler);
 app.all('/api/hls-proxy', hlsProxyHandler);
+app.get('/api/iptv-catalog', iptvCatalogHandler);
 
 // ── Player Proxy ──────────────────────────────────────────────────────────────
 const PROXY_ALLOWED_ORIGINS = ['https://ntv.st', 'https://vidcdn.vip', 'https://nxsha.space'];

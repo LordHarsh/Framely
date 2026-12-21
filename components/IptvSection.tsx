@@ -2,16 +2,18 @@ import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from '
 import { AnimatePresence } from 'framer-motion';
 import { ChevronLeft, ChevronRight, Globe, Loader2, Play, Search, Tv, X } from 'lucide-react';
 import {
-  IptvCatalog,
+  IptvCard,
+  IptvCatalogView,
   IptvChannel,
   fetchIptvCatalog,
+  fetchIptvChannel,
   getCachedIptvCatalog,
 } from '../services/iptv';
 import IptvPlayerModal from './IptvPlayerModal';
 
 const PAGE_SIZE = 60;
 
-const IptvChannelCard = memo<{ channel: IptvChannel; onSelect: (c: IptvChannel) => void }>(
+const IptvChannelCard = memo<{ channel: IptvCard; onSelect: (c: IptvCard) => void }>(
   function IptvChannelCard({ channel, onSelect }) {
     const [imgError, setImgError] = useState(false);
     const handleClick = useCallback(() => onSelect(channel), [onSelect, channel]);
@@ -82,7 +84,7 @@ const IptvChannelCard = memo<{ channel: IptvChannel; onSelect: (c: IptvChannel) 
 );
 
 const IptvSection: React.FC = () => {
-  const [catalog, setCatalog] = useState<IptvCatalog | null>(() => getCachedIptvCatalog());
+  const [catalog, setCatalog] = useState<IptvCatalogView | null>(() => getCachedIptvCatalog());
   const [loading, setLoading] = useState(() => !getCachedIptvCatalog());
   const [error, setError] = useState<string | null>(null);
 
@@ -94,6 +96,7 @@ const IptvSection: React.FC = () => {
   const [selectedChannel, setSelectedChannel] = useState<IptvChannel | null>(null);
 
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const openRequestRef = useRef(0);
   const visibleCountRef = useRef(PAGE_SIZE);
   const filteredLengthRef = useRef(0);
   const observerRef = useRef<IntersectionObserver | null>(null);
@@ -139,11 +142,11 @@ const IptvSection: React.FC = () => {
     el.scrollBy({ left: direction === 'left' ? -distance : distance, behavior: 'smooth' });
   }, []);
 
-  const loadCatalog = useCallback(async (force = false) => {
+  const loadCatalog = useCallback(async (force = false, full = false) => {
     setLoading(true);
     setError(null);
     try {
-      const data = await fetchIptvCatalog(force);
+      const data = await fetchIptvCatalog(force, full);
       setCatalog(data);
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Failed to load IPTV-org channels';
@@ -174,8 +177,27 @@ const IptvSection: React.FC = () => {
     visibleCountRef.current = PAGE_SIZE;
   }, [debouncedQuery, selectedCategory, selectedCountry]);
 
+  const hasActiveFilters =
+    searchQuery.trim().length > 0 || selectedCategory !== 'all' || selectedCountry !== 'all';
+
+  // The first response only carries the first cards. Whatever they cannot answer (a filter,
+  // a search, scrolling past them) waits for the full index.
+  const isPartial = !!catalog && catalog.channels.length < catalog.totalChannels;
+  const awaitingIndex =
+    isPartial && (selectedCategory !== 'all' || selectedCountry !== 'all' || debouncedQuery !== '');
+  const needsIndex =
+    isPartial && (awaitingIndex || hasActiveFilters || visibleCount > catalog.channels.length);
+
+  // Runs again when more cards are asked for, so "Load more" retries a failed load
+  useEffect(() => {
+    if (needsIndex) loadCatalog(false, true);
+  }, [needsIndex, visibleCount, loadCatalog]);
+
+  // Focusing a control announces a filter or a search: start loading the index early
+  const preloadIndex = isPartial ? () => loadCatalog(false, true) : undefined;
+
   const filteredChannels = useMemo(() => {
-    if (!catalog) return [];
+    if (!catalog || awaitingIndex) return [];
     return catalog.channels.filter((channel) => {
       if (selectedCategory !== 'all' && !channel.categories.includes(selectedCategory)) {
         return false;
@@ -188,19 +210,23 @@ const IptvSection: React.FC = () => {
       }
       return true;
     });
-  }, [catalog, selectedCategory, selectedCountry, debouncedQuery]);
+  }, [catalog, awaitingIndex, selectedCategory, selectedCountry, debouncedQuery]);
 
   const visibleChannels = useMemo(
     () => filteredChannels.slice(0, visibleCount),
     [filteredChannels, visibleCount],
   );
 
-  const hasMore = visibleCount < filteredChannels.length;
+  // Without filters the number of matches is known before the full index is
+  const matchCount = isPartial && !awaitingIndex ? catalog.totalChannels : filteredChannels.length;
+  const hasMore = visibleCount < matchCount;
+  // Scrolling past the first cards also waits for the full index: say so instead of offering "Load more"
+  const awaitingMore = isPartial && !error && visibleChannels.length < Math.min(visibleCount, matchCount);
 
   useEffect(() => {
     visibleCountRef.current = visibleCount;
-    filteredLengthRef.current = filteredChannels.length;
-  }, [visibleCount, filteredChannels.length]);
+    filteredLengthRef.current = matchCount;
+  }, [visibleCount, matchCount]);
 
   const sentinelRef = useCallback((node: HTMLDivElement | null) => {
     if (observerRef.current) {
@@ -224,8 +250,17 @@ const IptvSection: React.FC = () => {
     observerRef.current.observe(node);
   }, []);
 
-  const hasActiveFilters =
-    searchQuery.trim().length > 0 || selectedCategory !== 'all' || selectedCountry !== 'all';
+  // Only the first cards carry their streams: any other channel is fetched before the player opens
+  const openChannel = useCallback(async (card: IptvCard) => {
+    const request = ++openRequestRef.current;
+    try {
+      const channel = await fetchIptvChannel(card);
+      // A later click wins over a slow earlier one
+      if (request === openRequestRef.current) setSelectedChannel(channel);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Failed to load IPTV-org channels');
+    }
+  }, []);
 
   const resetFilters = () => {
     setSearchQuery('');
@@ -237,14 +272,14 @@ const IptvSection: React.FC = () => {
   return (
     <section aria-label="IPTV-org Global Channels" className="space-y-6">
       {/* Sub-header & controls */}
-      <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-4" onFocus={preloadIndex}>
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <h2 className="text-lg font-semibold text-white">Global Channels</h2>
             {catalog && (
               <span className="text-gray-400 text-xs">
-                {filteredChannels.length.toLocaleString()}
-                {hasActiveFilters ? ` of ${catalog.channels.length.toLocaleString()}` : ''} channels
+                {awaitingIndex ? '…' : matchCount.toLocaleString()}
+                {hasActiveFilters ? ` of ${catalog.totalChannels.toLocaleString()}` : ''} channels
                 {' · '}
                 {catalog.totalStreams.toLocaleString()} streams
               </span>
@@ -383,7 +418,7 @@ const IptvSection: React.FC = () => {
         <div className="bg-red-900/20 border border-red-500/40 rounded-lg p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-red-300 text-sm">
           <span>{error}</span>
           <button
-            onClick={() => loadCatalog(true)}
+            onClick={() => loadCatalog(true, needsIndex)}
             className="self-start sm:self-auto px-4 py-1.5 bg-white/10 hover:bg-white/20 text-white text-xs font-medium rounded-lg transition cursor-pointer"
           >
             Retry
@@ -391,8 +426,8 @@ const IptvSection: React.FC = () => {
         </div>
       )}
 
-      {/* Initial loading state */}
-      {loading && !catalog ? (
+      {/* Initial loading state, also shown while filtered results wait for the full index */}
+      {(loading && !catalog) || (awaitingIndex && !error) ? (
         <div className="space-y-4">
           <div className="flex items-center gap-2 text-gray-400 text-xs">
             <Loader2 className="w-4 h-4 animate-spin text-red-500" />
@@ -411,7 +446,7 @@ const IptvSection: React.FC = () => {
               <IptvChannelCard
                 key={channel.id}
                 channel={channel}
-                onSelect={setSelectedChannel}
+                onSelect={openChannel}
               />
             ))}
           </div>
@@ -423,23 +458,29 @@ const IptvSection: React.FC = () => {
           />
 
           <div className="flex flex-col items-center gap-2 pt-8 pb-4">
-            {hasMore ? (
+            {awaitingMore ? (
+              <div className="flex items-center gap-2 text-gray-400 text-xs">
+                <Loader2 className="w-4 h-4 animate-spin text-red-500" />
+                <span>Loading channels and streams from iptv-org…</span>
+              </div>
+            ) : hasMore ? (
               <button
-                onClick={() => setVisibleCount((prev) => Math.min(prev + PAGE_SIZE, filteredChannels.length))}
+                onClick={() => setVisibleCount((prev) => Math.min(prev + PAGE_SIZE, matchCount))}
                 className="px-5 py-2 rounded-full bg-white/5 hover:bg-white/10 border border-white/10 text-gray-300 hover:text-white text-xs font-medium transition cursor-pointer"
               >
-                Load more ({(filteredChannels.length - visibleChannels.length).toLocaleString()} remaining)
+                Load more ({(matchCount - visibleChannels.length).toLocaleString()} remaining)
               </button>
             ) : (
               <p className="text-gray-600 text-xs">
-                Showing all {filteredChannels.length.toLocaleString()} channels
+                Showing all {matchCount.toLocaleString()} channels
               </p>
             )}
           </div>
         </>
       ) : (
         !loading &&
-        catalog && (
+        catalog &&
+        !awaitingIndex && (
           <div className="flex flex-col items-center justify-center py-24 text-gray-500 gap-3">
             <Tv className="w-12 h-12 opacity-30" />
             <p className="text-base text-center">
