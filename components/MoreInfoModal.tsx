@@ -20,7 +20,15 @@ import YouTube, { YouTubeProps } from "react-youtube";
 import axios from "axios";
 
 const MoreInfoModal: React.FC = () => {
-  const { selectedMovie, closeMoreInfo, addToList, removeFromList, isInList, bannerTrailerState, setBannerTrailerState } = useAppStore();
+  const selectedMovie = useAppStore((state) => state.selectedMovie);
+  const closeMoreInfo = useAppStore((state) => state.closeMoreInfo);
+  const addToList = useAppStore((state) => state.addToList);
+  const removeFromList = useAppStore((state) => state.removeFromList);
+  const bannerTrailerState = useAppStore((state) => state.bannerTrailerState);
+  const setBannerTrailerState = useAppStore((state) => state.setBannerTrailerState);
+  const added = useAppStore((state) =>
+    state.selectedMovie ? state.myList.some((m) => m.id === state.selectedMovie!.id) : false
+  );
   const navigate = useNavigate();
   const [isMuted, setIsMuted] = useState(true);
   const [selectedSeason, setSelectedSeason] = useState(1);
@@ -170,7 +178,6 @@ const MoreInfoModal: React.FC = () => {
 
   if (!selectedMovie) return null;
 
-  const added = isInList(selectedMovie.id);
   const displayTitle =
     selectedMovie.title || selectedMovie.name || selectedMovie.original_name;
 

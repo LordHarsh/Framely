@@ -1,9 +1,10 @@
 import { create } from "zustand";
-import { persist } from "zustand/middleware";
+import { persist, createJSONStorage, type PersistStorage } from "zustand/middleware";
 import { Movie } from "../types";
 import axios from "axios";
 import { logger } from "../utils/logger";
 import { AnimeCatalog, fetchAnimeCatalog as fetchAnimeCatalogFromSource } from "../services/anime";
+import { slimMovie, isSlim } from "../utils/slimMovie";
 
 export interface MovieData {
   trending: Movie[];
@@ -106,6 +107,55 @@ interface AppState {
 
 const CACHE_TTL = 30 * 60 * 1000; // 30 minutes in milliseconds
 
+// Playback position is reported several times a second by the embedded players.
+// Persisting it once every few seconds of progress is plenty for "resume where I left off".
+const PROGRESS_SAVE_INTERVAL_S = 5;
+
+// A saved position is treated differently below, at and above 10 s and 95 % of the duration
+// (Continue Watching, resume), so a save that crosses one of these cut-offs is never skipped.
+const progressZone = (timestamp: number, duration?: number) =>
+  `${Math.sign(timestamp - 10)}:${duration ? Math.sign(timestamp - duration * 0.95) : 0}`;
+
+// ---- Persistence ---------------------------------------------------------
+// zustand's persist middleware serialises and writes on EVERY set(), including
+// sets that only touch transient UI state (hover, loading flags, trailer cache).
+// Only write when one of the persisted slices actually changed.
+type PersistedState = Pick<AppState, "myList" | "watchHistory" | "hideAdBlockerModal" | "preferredPlayer">;
+
+const jsonStorage = createJSONStorage<PersistedState>(() => localStorage);
+let lastWritten: PersistedState | null = null;
+
+const changeOnlyStorage: PersistStorage<PersistedState> | undefined = jsonStorage && {
+  getItem: (name) => jsonStorage.getItem(name),
+  setItem: (name, value) => {
+    const next = value.state;
+    const keys = Object.keys(next) as (keyof PersistedState)[];
+    if (lastWritten && keys.every((key) => Object.is(lastWritten![key], next[key]))) return;
+    jsonStorage.setItem(name, value);
+    // Only remember the state once it is really in storage, so a failed write is retried.
+    lastWritten = next;
+  },
+  removeItem: (name) => {
+    lastWritten = null;
+    return jsonStorage.removeItem(name);
+  },
+};
+
+// A title is slimmed once per source object and the result reused. Progress updates that carry
+// the same details object therefore store the same reference and are recognised as unchanged,
+// while a freshly fetched details object still replaces what was stored before.
+const storedMovieCache = new WeakMap<object, Movie>();
+const toStoredMovie = (movie: Movie): Movie => {
+  // Not an object (a details request answered with text, say): store it as it is.
+  if (typeof movie !== 'object') return movie;
+  let stored = storedMovieCache.get(movie);
+  if (!stored) {
+    stored = slimMovie(movie);
+    storedMovieCache.set(movie, stored);
+  }
+  return stored;
+};
+
 const emptyMovieData: MovieData = {
   trending: [],
   topRated: [],
@@ -169,9 +219,13 @@ export const useAppStore = create<AppState>()(
 
       // Global Hover State
       hoveredMovieId: null as string | null,
-      setHoveredMovie: (movieId: string | null) =>
-        set({ hoveredMovieId: movieId }),
-      clearHoveredMovie: () => set({ hoveredMovieId: null }),
+      setHoveredMovie: (movieId: string | null) => {
+        // Every card calls this on mouseleave; don't notify ~1000 subscribers for a no-op.
+        if (get().hoveredMovieId !== movieId) set({ hoveredMovieId: movieId });
+      },
+      clearHoveredMovie: () => {
+        if (get().hoveredMovieId !== null) set({ hoveredMovieId: null });
+      },
 
       // Banner Trailer State
       bannerTrailerState: null,
@@ -179,13 +233,49 @@ export const useAppStore = create<AppState>()(
 
       // Watch History
       watchHistory: {},
-      updateWatchHistory: (id, data) =>
+      updateWatchHistory: (id, data) => {
+        const prev = get().watchHistory[id];
+
+        // Keep only the fields the UI needs from the title: a full TMDB details object is about
+        // 80 KB on average, up to about 280 KB. The stored object itself is sometimes handed back
+        // to us (details not loaded yet): keep it as is.
+        const movie = !data.movie
+          ? prev?.movie
+          : data.movie === prev?.movie
+            ? prev.movie
+            : toStoredMovie(data.movie);
+
+        // Pure progress tick (same episode, a few seconds further on): nothing worth a store
+        // update yet. A step back is always saved, so the saved position is never ahead of the
+        // player.
+        const isProgressOnly =
+          prev !== undefined &&
+          prev.timestamp !== undefined &&
+          data.timestamp !== undefined &&
+          data.season === prev.season &&
+          data.episode === prev.episode &&
+          (data.mediaType === undefined || data.mediaType === prev.mediaType) &&
+          Math.abs((data.duration ?? 0) - (prev.duration ?? 0)) < 1 &&
+          movie === prev.movie;
+        if (isProgressOnly) {
+          const ahead = data.timestamp! - prev.timestamp!;
+          if (
+            ahead >= 0 &&
+            ahead < PROGRESS_SAVE_INTERVAL_S &&
+            progressZone(data.timestamp!, data.duration) ===
+              progressZone(prev.timestamp!, prev.duration)
+          ) {
+            return;
+          }
+        }
+
         set((state) => ({
           watchHistory: {
             ...state.watchHistory,
-            [id]: { ...state.watchHistory[id], ...data, lastWatched: Date.now() },
+            [id]: { ...state.watchHistory[id], ...data, movie, lastWatched: Date.now() },
           },
-        })),
+        }));
+      },
       getWatchHistory: (id) => get().watchHistory[id],
       removeFromWatchHistory: (id) =>
         set((state) => {
@@ -206,7 +296,7 @@ export const useAppStore = create<AppState>()(
       addToList: (movie) => {
         const { myList } = get();
         if (!myList.find((m) => m.id === movie.id)) {
-          set({ myList: [...myList, movie] });
+          set({ myList: [...myList, slimMovie(movie, true)] });
         }
       },
       removeFromList: (movieId) => {
@@ -350,21 +440,47 @@ export const useAppStore = create<AppState>()(
     }),
     {
       name: "framley-storage",
+      storage: changeOnlyStorage,
       // Only persist essential user data, NOT large cached data
-      partialize: (state) => ({
+      partialize: (state): PersistedState => ({
         myList: state.myList,
         watchHistory: state.watchHistory,
         hideAdBlockerModal: state.hideAdBlockerModal,
         preferredPlayer: state.preferredPlayer,
       }),
       // Migrate old player IDs that no longer exist
-      migrate: (persistedState: any) => {
+      migrate: (persistedState: any, version: number) => {
         if (persistedState?.preferredPlayer === 'nxsha' || persistedState?.preferredPlayer === 'videasy' || persistedState?.preferredPlayer === 'vidking') {
           persistedState.preferredPlayer = 'cinesrc';
         }
+        // v5: titles in My List / watch history used to be stored as full TMDB detail objects.
+        // An entry that cannot be slimmed is kept as stored: a throw here would make persist
+        // drop everything.
+        if (version < 5 && persistedState) {
+          if (Array.isArray(persistedState.myList)) {
+            persistedState.myList = persistedState.myList.map((m: any) => {
+              try {
+                return isSlim(m, true) ? m : slimMovie(m, true);
+              } catch {
+                return m;
+              }
+            });
+          }
+          const history = persistedState.watchHistory;
+          if (history && typeof history === 'object') {
+            for (const key of Object.keys(history)) {
+              const entry = history[key];
+              try {
+                if (entry?.movie && !isSlim(entry.movie)) entry.movie = slimMovie(entry.movie);
+              } catch {
+                // keep the entry as stored
+              }
+            }
+          }
+        }
         return persistedState;
       },
-      version: 4,
+      version: 5,
     }
   )
 );

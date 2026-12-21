@@ -36,7 +36,9 @@ const TvDetails: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [recommendations, setRecommendations] = useState<Movie[]>([]);
   
-  const { addToList, removeFromList, isInList } = useAppStore();
+  const addToList = useAppStore((state) => state.addToList);
+  const removeFromList = useAppStore((state) => state.removeFromList);
+  const myList = useAppStore((state) => state.myList);
 
   // Fetch TV show details
   useEffect(() => {
@@ -99,7 +101,7 @@ const TvDetails: React.FC = () => {
   // Apply SEO
   useSeo(seoData);
 
-  const inList = show ? isInList(show.id) : false;
+  const inList = show ? myList.some((m) => m.id === show.id) : false;
   const releaseYear = show?.first_air_date?.split('-')[0];
   const rating = show?.vote_average?.toFixed(1);
   const genres = show?.genres?.map(g => g.name) || 

@@ -98,16 +98,15 @@ const MovieCard: React.FC<Props> = memo(({
   // Individual stable selectors - these return stable references (functions/primitives)
   const addToList = useAppStore((state) => state.addToList);
   const removeFromList = useAppStore((state) => state.removeFromList);
-  const myList = useAppStore((state) => state.myList);
-  const hoveredMovieId = useAppStore((state) => state.hoveredMovieId);
   const setHoveredMovie = useAppStore((state) => state.setHoveredMovie);
   const openMoreInfo = useAppStore((state) => state.openMoreInfo);
   
-  // Compute derived state locally
-  const added = useMemo(() => myList.some((m) => m.id === movie.id), [myList, movie.id]);
   // Unique key per card instance — prevents same-movie cross-row hover bleed
   const hoverKey = `${rowKey}-${movie.id}`;
-  const isHovered = hoveredMovieId === hoverKey;
+  // Select booleans, not the raw values: a card only re-renders when ITS answer changes,
+  // instead of every card re-rendering whenever any card is hovered or the list changes.
+  const isHovered = useAppStore((state) => state.hoveredMovieId === hoverKey);
+  const added = useAppStore((state) => state.myList.some((m) => m.id === movie.id));
   
   // LAZY: Only fetch trailer when card is hovered (and trailers are enabled)
   const { trailer } = useTrailer(movie, !disableTrailer && isHovered);

@@ -37,7 +37,10 @@ const MovieDetails: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [recommendations, setRecommendations] = useState<Movie[]>([]);
   
-  const { addToList, removeFromList, isInList, openMoreInfo } = useAppStore();
+  const addToList = useAppStore((state) => state.addToList);
+  const removeFromList = useAppStore((state) => state.removeFromList);
+  const openMoreInfo = useAppStore((state) => state.openMoreInfo);
+  const myList = useAppStore((state) => state.myList);
 
   // Fetch movie details
   useEffect(() => {
@@ -100,7 +103,7 @@ const MovieDetails: React.FC = () => {
   // Apply SEO
   useSeo(seoData);
 
-  const inList = movie ? isInList(movie.id) : false;
+  const inList = movie ? myList.some((m) => m.id === movie.id) : false;
   const releaseYear = (movie?.release_date || movie?.first_air_date)?.split('-')[0];
   const rating = movie?.vote_average?.toFixed(1);
   const genres = movie?.genres?.map(g => g.name) || 

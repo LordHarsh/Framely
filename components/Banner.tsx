@@ -12,7 +12,8 @@ import axios from "axios";
 
 const Banner: React.FC<BannerProps> = ({ movie, loading }) => {
   const navigate = useNavigate();
-  const { openMoreInfo, setBannerTrailerState } = useAppStore();
+  const openMoreInfo = useAppStore((state) => state.openMoreInfo);
+  const setBannerTrailerState = useAppStore((state) => state.setBannerTrailerState);
   const { trailer } = useTrailerEager(movie || { id: 0 });
   const [isPlaying, setIsPlaying] = useState(false);
   const [isMuted, setIsMuted] = useState(true);

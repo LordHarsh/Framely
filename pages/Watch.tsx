@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef, useReducer } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { ArrowLeft, Star, Calendar, Clock, ChevronDown } from 'lucide-react';
 import { motion } from 'framer-motion';
@@ -117,19 +117,26 @@ const Watch: React.FC = () => {
   const [showAdBlockerModal, setShowAdBlockerModal] = useState(false);
   const [contentError, setContentError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const { 
-    updateWatchHistory, 
-    getWatchHistory, 
-    hideAdBlockerModal, 
-    setHideAdBlockerModal,
-    preferredPlayer,
-    setPreferredPlayer,
-  } = useAppStore();
+  // Individual selectors: the page must not re-render every time playback progress is saved.
+  const updateWatchHistory = useAppStore((state) => state.updateWatchHistory);
+  const getWatchHistory = useAppStore((state) => state.getWatchHistory);
+  const hideAdBlockerModal = useAppStore((state) => state.hideAdBlockerModal);
+  const setHideAdBlockerModal = useAppStore((state) => state.setHideAdBlockerModal);
+  const preferredPlayer = useAppStore((state) => state.preferredPlayer);
+  const setPreferredPlayer = useAppStore((state) => state.setPreferredPlayer);
 
   const mediaType = type === 'tv' ? 'tv' : 'movie';
   const isAnime = location.pathname.startsWith('/watch/anime/');
   const playerFrameRef = useRef<HTMLIFrameElement>(null);
   const historyKey = `framely:${isAnime ? 'anime:' : ''}${mediaType}:${id || ''}`;
+
+  // Episode release state is read from the clock during render: refresh it once a minute.
+  const [, refreshReleaseState] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => {
+    if (mediaType !== 'tv') return;
+    const timer = setInterval(refreshReleaseState, 60_000);
+    return () => clearInterval(timer);
+  }, [mediaType]);
 
   // Compute SEO data based on loaded details
   const seoData = useMemo(() => {

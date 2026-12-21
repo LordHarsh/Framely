@@ -4,7 +4,7 @@ import { useAppStore } from '../store/useAppStore';
 import MovieCard from '../components/MovieCard';
 
 const MyList: React.FC = () => {
-  const { myList } = useAppStore();
+  const myList = useAppStore((state) => state.myList);
 
   return (
     <div className="relative min-h-screen bg-[#141414] pt-24">
