@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { getImageUrl } from "../services/tmdb";
+import { getImageSrcSet, getImageUrl } from "../services/tmdb";
 import { BannerProps } from "../types";
 import { Info, Play, Volume2, VolumeX } from "lucide-react";
 import { useNavigate } from "react-router-dom";
@@ -138,14 +138,23 @@ const Banner: React.FC<BannerProps> = ({ movie, loading }) => {
   }
 
   return (
-    <header
-      className="relative h-[56vw] min-h-[400px] max-h-[85vh] overflow-hidden rounded-2xl mx-4 md:mx-14"
-      style={{
-        backgroundImage: `url(${getImageUrl(movie.backdrop_path, "original")})`,
-        backgroundSize: "cover",
-        backgroundPosition: "center top",
-      }}
-    >
+    <header className="relative h-[56vw] min-h-[400px] max-h-[85vh] overflow-hidden rounded-2xl mx-4 md:mx-14 bg-[#141414]">
+      {movie.backdrop_path && (
+        <img
+          src={getImageUrl(movie.backdrop_path, "w1280")}
+          srcSet={getImageSrcSet(movie.backdrop_path, [
+            { size: "w780", width: 780 },
+            { size: "w1280", width: 1280 },
+          ])}
+          sizes="(max-width: 767px) calc(100vw - 2rem), calc(100vw - 7rem)"
+          alt=""
+          aria-hidden="true"
+          loading="eager"
+          decoding="async"
+          fetchPriority="high"
+          className="absolute inset-0 w-full h-full object-cover object-top pointer-events-none select-none"
+        />
+      )}
       {isPlaying && trailer && (
         <div className="absolute inset-0 w-full h-full overflow-hidden">
           <YouTube
@@ -192,8 +201,10 @@ const Banner: React.FC<BannerProps> = ({ movie, loading }) => {
       <div className="relative flex flex-col justify-end h-full px-6 pb-8 md:pb-12 md:px-12 lg:w-[60%] xl:w-[50%] z-10 space-y-3">
         {logoPath ? (
           <img
-            src={getImageUrl(logoPath, "original")}
+            src={getImageUrl(logoPath, "w500")}
             alt={movie.title || movie.name || movie.original_name}
+            loading="eager"
+            decoding="async"
             className={`w-full object-contain object-left drop-shadow-2xl transition-all duration-700 ${
               isPlaying
                 ? "max-w-[160px] sm:max-w-[200px] md:max-w-[260px]"

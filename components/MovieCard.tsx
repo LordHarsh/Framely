@@ -9,7 +9,8 @@ import {
   VolumeX,
 } from "lucide-react";
 import { Movie } from "../types";
-import { getImageUrl, TMDB_GENRES } from "../services/tmdb";
+import { getImageSrcSet, getImageUrl, TMDB_GENRES } from "../services/tmdb";
+import { useTitleLogo } from "../services/logoCache";
 import { useAppStore } from "../store/useAppStore";
 import { useNavigate } from "react-router-dom";
 import { useTrailer } from "../hooks/useTrailer";
@@ -90,6 +91,7 @@ const MovieCard: React.FC<Props> = memo(({
   const [isMuted, setIsMuted] = useState(true);
   const [player, setPlayer] = useState<any>(null);
   const [isImageLoaded, setIsImageLoaded] = useState(false);
+  const [failedLogoPath, setFailedLogoPath] = useState<string | null>(null);
   const [showYouTube, setShowYouTube] = useState(false);
   const hoverTimeout = useRef<any>(null);
   const youtubeDelayRef = useRef<any>(null);
@@ -143,16 +145,28 @@ const MovieCard: React.FC<Props> = memo(({
   const displayTitle = movie.title || movie.name || movie.original_name;
   
   // Memoized values
-  const imageSrc = useMemo(() => 
-    getImageUrl(isLargeRow ? movie.poster_path : movie.backdrop_path || movie.poster_path, "w500"),
-    [isLargeRow, movie.poster_path, movie.backdrop_path]
+  const imagePath = isLargeRow ? movie.poster_path : movie.backdrop_path || movie.poster_path;
+  const isBackdrop = !isLargeRow && Boolean(movie.backdrop_path);
+  const imageSrc = useMemo(
+    () => getImageUrl(imagePath, isLargeRow ? "w342" : "w500"),
+    [imagePath, isLargeRow]
   );
+  const imageSrcSet = useMemo(
+    () =>
+      isBackdrop && !isGrid
+        ? getImageSrcSet(imagePath, [
+            { size: "w300", width: 300 },
+            { size: "w500", width: 500 },
+          ])
+        : undefined,
+    [isBackdrop, isGrid, imagePath]
+  );
+  const imageSizes =
+    isBackdrop && !isGrid
+      ? "(max-width: 639px) 140px, (max-width: 767px) 180px, 364px"
+      : undefined;
 
-  const logoPath = useMemo(() => 
-    movie.images?.logos?.find((img: any) => img.iso_639_1 === "en")?.file_path || 
-    movie.images?.logos?.[0]?.file_path,
-    [movie.images?.logos]
-  );
+  const logoPath = useTitleLogo(movie, !hideTitle);
 
   const genreNames = useMemo(() => {
     if (!movie.genre_ids) return [];
@@ -280,9 +294,12 @@ const MovieCard: React.FC<Props> = memo(({
                   transition={FADE_TRANSITION}
                   onLoad={onImageLoad}
                   src={imageSrc}
+                  srcSet={imageSrcSet}
+                  sizes={imageSizes}
                   alt={displayTitle}
                   className="w-full h-full object-cover"
                   loading="lazy"
+                  decoding="async"
                 />
               </>
             )}
@@ -290,8 +307,16 @@ const MovieCard: React.FC<Props> = memo(({
 
           {!hideTitle && (!isHovered || disableTrailer || !trailer) && (
             <div className="absolute bottom-0 left-0 w-full p-4 bg-gradient-to-t from-black via-black/40 to-transparent flex items-end justify-center h-1/2">
-              {logoPath ? (
-                <img src={getImageUrl(logoPath, "w500")} alt="Logo" className="w-3/4 max-h-14 object-contain mb-1 drop-shadow-lg" />
+              {logoPath && failedLogoPath !== logoPath ? (
+                <img
+                  key={logoPath}
+                  src={getImageUrl(logoPath, "w300")}
+                  alt={displayTitle}
+                  loading="lazy"
+                  decoding="async"
+                  onError={() => setFailedLogoPath(logoPath)}
+                  className="w-3/4 max-h-14 object-contain mb-1 drop-shadow-lg"
+                />
               ) : (
                 <span className="text-white font-extrabold text-sm md:text-base text-center drop-shadow-lg leading-tight mb-1 px-2 line-clamp-2">
                   {displayTitle}

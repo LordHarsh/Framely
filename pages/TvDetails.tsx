@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { Play, Plus, Check, Star, Calendar, ArrowLeft } from 'lucide-react';
-import axios, { requests, getImageUrl, TMDB_GENRES } from '../services/tmdb';
+import axios, { requests, getImageSrcSet, getImageUrl, TMDB_GENRES } from '../services/tmdb';
 import { TvShowDetails, Movie } from '../types';
 import { useAppStore } from '../store/useAppStore';
 import { useSeo } from '../hooks/useSeo';
@@ -147,12 +147,29 @@ const TvDetails: React.FC = () => {
         className="relative w-full h-[70vh] overflow-hidden"
       >
         {/* Backdrop Image */}
-        <div 
-          className="absolute inset-0 bg-cover bg-center"
-          style={{ 
-            backgroundImage: `url(${getImageUrl(show.backdrop_path || show.poster_path, 'original')})` 
-          }}
-        />
+        {(show.backdrop_path || show.poster_path) && (
+          <img
+            src={getImageUrl(
+              show.backdrop_path || show.poster_path,
+              show.backdrop_path ? 'w1280' : 'w780'
+            )}
+            srcSet={
+              show.backdrop_path
+                ? getImageSrcSet(show.backdrop_path, [
+                    { size: 'w780', width: 780 },
+                    { size: 'w1280', width: 1280 },
+                  ])
+                : undefined
+            }
+            sizes={show.backdrop_path ? '100vw' : undefined}
+            alt=""
+            aria-hidden="true"
+            loading="eager"
+            decoding="async"
+            fetchPriority="high"
+            className="absolute inset-0 w-full h-full object-cover object-center pointer-events-none select-none"
+          />
+        )}
         <div className="absolute inset-0 bg-gradient-to-t from-[#141414] via-[#141414]/60 to-transparent" />
         <div className="absolute inset-0 bg-gradient-to-r from-[#141414] via-transparent to-transparent" />
         
@@ -262,10 +279,11 @@ const TvDetails: React.FC = () => {
                     >
                       {season.poster_path && (
                         <img
-                          src={getImageUrl(season.poster_path, 'w500')}
+                          src={getImageUrl(season.poster_path, 'w342')}
                           alt={season.name}
                           className="w-full aspect-[2/3] object-cover"
                           loading="lazy"
+                          decoding="async"
                         />
                       )}
                       <div className="p-3">
@@ -330,10 +348,11 @@ const TvDetails: React.FC = () => {
                 >
                   <article className="relative aspect-[2/3] rounded-lg overflow-hidden bg-gray-800">
                     <img
-                      src={getImageUrl(rec.poster_path, 'w500')}
+                      src={getImageUrl(rec.poster_path, 'w342')}
                       alt={rec.name || rec.title || 'TV show poster'}
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                       loading="lazy"
+                      decoding="async"
                     />
                     <div className="absolute inset-0 bg-black/0 group-hover:bg-black/40 transition-colors" />
                   </article>

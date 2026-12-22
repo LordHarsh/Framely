@@ -118,11 +118,81 @@ app.get('/api/health', (req: Request, res: Response) => {
 // TMDB's append_to_response=images returns every poster, backdrop and logo of a title in every
 // language: hundreds of records per title, and most of this endpoint's response. The client only
 // ever uses one logo (the English one, otherwise the first), so that is the one we forward.
+// Bounded in-memory cache for batched /api/logos lookups (24h TTL).
+const LOGO_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const LOGO_CACHE_MAX_ENTRIES = 5000;
+const LOGO_BATCH_MAX_ITEMS = 40;
+const LOGO_FETCH_CONCURRENCY = 12;
+
+type CachedLogo = { file_path: string; iso_639_1: string | null } | null;
+const serverLogoCache = new Map<string, { logo: CachedLogo; expiresAt: number }>();
+
+function getCachedLogo(key: string): { hit: boolean; logo: CachedLogo } {
+  const entry = serverLogoCache.get(key);
+  if (!entry) return { hit: false, logo: null };
+  if (Date.now() > entry.expiresAt) {
+    serverLogoCache.delete(key);
+    return { hit: false, logo: null };
+  }
+  return { hit: true, logo: entry.logo };
+}
+
+function setCachedLogo(key: string, logo: CachedLogo) {
+  if (serverLogoCache.size >= LOGO_CACHE_MAX_ENTRIES) {
+    const oldestKey = serverLogoCache.keys().next().value;
+    if (oldestKey) serverLogoCache.delete(oldestKey);
+  }
+  serverLogoCache.set(key, { logo, expiresAt: Date.now() + LOGO_CACHE_TTL_MS });
+}
+
+function pickUsedLogo(logos: any[] = []): CachedLogo {
+  const picked = logos.find((l) => l.iso_639_1 === 'en') || logos[0];
+  if (!picked?.file_path) return null;
+  return { file_path: picked.file_path, iso_639_1: picked.iso_639_1 ?? null };
+}
+
+function parseLogoItemsParam(raw: unknown): Array<{ key: string; type: 'movie' | 'tv'; id: number }> {
+  if (typeof raw !== 'string' || !raw.trim()) return [];
+  const seen = new Set<string>();
+  const parsed: Array<{ key: string; type: 'movie' | 'tv'; id: number }> = [];
+
+  for (const token of raw.split(',')) {
+    const match = token.trim().match(/^(movie|tv):(\d+)$/);
+    if (!match) continue;
+    const type = match[1] as 'movie' | 'tv';
+    const id = Number(match[2]);
+    if (!Number.isSafeInteger(id) || id <= 0) continue;
+    const key = `${type}:${id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    parsed.push({ key, type, id });
+    if (parsed.length >= LOGO_BATCH_MAX_ITEMS) break;
+  }
+
+  return parsed;
+}
+
 function keepOnlyUsedImages(detail: any) {
   if (!detail?.images) return detail;
-  const logos: any[] = detail.images.logos || [];
-  const logo = logos.find((l) => l.iso_639_1 === 'en') || logos[0];
+  const logo = pickUsedLogo(detail.images.logos);
   return { ...detail, images: { logos: logo ? [logo] : [] } };
+}
+
+function shuffleItems(items: any[]): any[] {
+  const copy = [...items];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+// Keep items with a logo at the front so unenriched items (beyond ITEMS_TO_ENRICH)
+// don't get shuffled into the initially visible slots of a row.
+function shuffleWithLogosFirst(items: any[]): any[] {
+  const withLogo = items.filter((item) => item?.images?.logos?.length > 0);
+  const withoutLogo = items.filter((item) => !(item?.images?.logos?.length > 0));
+  return [...shuffleItems(withLogo), ...shuffleItems(withoutLogo)];
 }
 
 // Endpoint to fetch ALL homepage data in one go
@@ -202,8 +272,16 @@ app.get('/api/movies/homepage', validateApiKey, async (req: Request, res: Respon
     // Wait for details (Promise.allSettled is safer but mapping null handles rejection inside)
     const detailsResults = await Promise.all(detailPromises);
     const detailsMap = new Map();
+    // Populate server logo cache from enriched homepage items so /api/logos hits memory.
     detailsResults.forEach(detail => {
-        if (detail) detailsMap.set(detail.id, keepOnlyUsedImages(detail));
+        if (detail) {
+          const normalized = keepOnlyUsedImages(detail);
+          detailsMap.set(detail.id, normalized);
+          const itemMeta = itemsToEnrich.get(detail.id);
+          if (itemMeta) {
+            setCachedLogo(`${itemMeta.type}:${detail.id}`, normalized.images?.logos?.[0] ?? null);
+          }
+        }
     });
 
     // 4. Hydrate lists with full details
@@ -213,15 +291,15 @@ app.get('/api/movies/homepage', validateApiKey, async (req: Request, res: Respon
     });
 
     // Combine upcoming movies and TV into a single "upcoming" list
-    finalData.upcoming = [
+    finalData.upcoming = shuffleWithLogosFirst([
       ...(finalData.upcomingMovies || []),
       ...(finalData.upcomingTV || [])
-    ].sort(() => Math.random() - 0.5); // Shuffle mixed content
+    ]);
 
     // Combine language-specific content
-    finalData.hindi = [
+    finalData.hindi = shuffleWithLogosFirst([
       ...(finalData.hindiMovies || []),
-    ].sort(() => Math.random() - 0.5);
+    ]);
 
     // The client renders the combined lists above; don't send their inputs a second time.
     for (const key of ['upcomingMovies', 'upcomingTV', 'hindiMovies']) {
@@ -323,9 +401,9 @@ app.get('/api/browse/tv', validateApiKey, async (req: Request, res: Response) =>
     const listsMap: Record<string, any[]> = {};
     listsResults.forEach(({ key, results }) => { listsMap[key] = results; });
 
-    // Enrich all items with details (images)
-    const allItems = Object.values(listsMap).flat();
-    const enrichedItems = await enrichWithDetails(allItems, 'tv');
+    // Enrich first ITEMS_TO_ENRICH items of every TV list (previously sliced 6 total across all lists)
+    const topItems = Object.values(listsMap).flatMap((list) => list.slice(0, ITEMS_TO_ENRICH));
+    const enrichedItems = await enrichWithDetails(topItems, 'tv', topItems.length);
     const enrichedMap = new Map(enrichedItems.map(item => [item.id, item]));
 
     // Rebuild lists with enriched data
@@ -376,9 +454,9 @@ app.get('/api/browse/movies', validateApiKey, async (req: Request, res: Response
     const listsMap: Record<string, any[]> = {};
     listsResults.forEach(({ key, results }) => { listsMap[key] = results; });
 
-    // Enrich all items with details (images)
-    const allItems = Object.values(listsMap).flat();
-    const enrichedItems = await enrichWithDetails(allItems, 'movie');
+    // Enrich first ITEMS_TO_ENRICH items of every Movie list (previously sliced 6 total across all lists)
+    const topItems = Object.values(listsMap).flatMap((list) => list.slice(0, ITEMS_TO_ENRICH));
+    const enrichedItems = await enrichWithDetails(topItems, 'movie', topItems.length);
     const enrichedMap = new Map(enrichedItems.map(item => [item.id, item]));
 
     // Rebuild lists with enriched data
@@ -477,6 +555,64 @@ app.get('/api/trailer/:type/:id', validateApiKey, async (req: Request, res: Resp
   }
 });
 
+
+// Batched logo endpoint: returns only the single preferred logo per title (cached 24h)
+app.get('/api/logos', validateApiKey, async (req: Request, res: Response) => {
+  const items = parseLogoItemsParam(req.query.items);
+  if (items.length === 0) {
+    return res.json({ logos: {} });
+  }
+
+  const logos: Record<string, CachedLogo> = {};
+  const toFetch: Array<{ key: string; type: 'movie' | 'tv'; id: number }> = [];
+
+  for (const item of items) {
+    const cached = getCachedLogo(item.key);
+    if (cached.hit) {
+      logos[item.key] = cached.logo;
+    } else {
+      toFetch.push(item);
+    }
+  }
+
+  let hadTransientFailure = false;
+  let nextIndex = 0;
+
+  const workers = Array.from({ length: Math.min(LOGO_FETCH_CONCURRENCY, toFetch.length) }, async () => {
+    while (nextIndex < toFetch.length) {
+      const current = toFetch[nextIndex++];
+      try {
+        const response = await retryAxiosRequest(() =>
+          axios.get(`${TMDB_BASE_URL}/${current.type}/${current.id}/images`, {
+            headers: { Authorization: `Bearer ${TMDB_API_KEY}` },
+            httpsAgent: tmdbAgent,
+            timeout: 8000,
+          })
+        );
+        const logo = pickUsedLogo(response.data?.logos);
+        setCachedLogo(current.key, logo);
+        logos[current.key] = logo;
+      } catch (err: any) {
+        if (err?.response?.status === 404) {
+          setCachedLogo(current.key, null);
+          logos[current.key] = null;
+        } else {
+          hadTransientFailure = true;
+        }
+      }
+    }
+  });
+
+  await Promise.all(workers);
+
+  if (hadTransientFailure) {
+    res.setHeader('Cache-Control', 'no-store');
+  } else {
+    res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=86400, stale-while-revalidate=604800');
+  }
+
+  res.json({ logos });
+});
 
 // Generic TMDB proxy endpoint - handles all paths under /api/tmdb/
 app.use('/api/tmdb', validateApiKey, async (req: Request, res: Response) => {

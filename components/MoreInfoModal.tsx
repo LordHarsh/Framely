@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import { Movie } from "../types";
 import { useAppStore } from "../store/useAppStore";
-import { getImageUrl, TMDB_GENRES } from "../services/tmdb";
+import { getImageSrcSet, getImageUrl, TMDB_GENRES } from "../services/tmdb";
 import { useNavigate } from "react-router-dom";
 import { useTrailer } from "../hooks/useTrailer";
 import { useTvSeasonData } from "../hooks/useTvSeasonData";
@@ -281,9 +281,23 @@ const MoreInfoModal: React.FC = () => {
                 <img
                   src={getImageUrl(
                     selectedMovie.backdrop_path || selectedMovie.poster_path,
-                    "original"
+                    selectedMovie.backdrop_path ? "w1280" : "w780"
                   )}
+                  srcSet={
+                    selectedMovie.backdrop_path
+                      ? getImageSrcSet(selectedMovie.backdrop_path, [
+                          { size: "w780", width: 780 },
+                          { size: "w1280", width: 1280 },
+                        ])
+                      : undefined
+                  }
+                  sizes={
+                    selectedMovie.backdrop_path
+                      ? "(max-width: 896px) 100vw, 896px"
+                      : undefined
+                  }
                   alt={displayTitle}
+                  decoding="async"
                   className="w-full h-full object-cover opacity-80"
                 />
               )}
@@ -299,6 +313,7 @@ const MoreInfoModal: React.FC = () => {
                 <img
                   src={getImageUrl(logoPath, "w500")}
                   alt={displayTitle}
+                  decoding="async"
                   className={`object-contain mb-4 md:mb-6 drop-shadow-2xl transition-all duration-700 ${
                     isPlaying
                       ? "max-w-[140px] sm:max-w-[180px] md:max-w-[220px]"
@@ -515,9 +530,11 @@ const MoreInfoModal: React.FC = () => {
                                   <img
                                     src={getImageUrl(
                                       episode.still_path,
-                                      "w500"
+                                      "w300"
                                     )}
                                     alt={episode.name}
+                                    loading="lazy"
+                                    decoding="async"
                                     className="w-full h-full object-cover"
                                   />
                                 ) : (
@@ -602,6 +619,8 @@ const MoreInfoModal: React.FC = () => {
                               "w500"
                             )}
                             alt={rec.title || rec.name}
+                            loading="lazy"
+                            decoding="async"
                             className="w-full aspect-video object-cover"
                           />
                           <div className="p-3">

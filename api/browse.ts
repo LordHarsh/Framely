@@ -168,9 +168,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const listsMap: Record<string, any[]> = {};
     listsResults.forEach(({ key, results }) => { listsMap[key] = results; });
 
-    // Enrich all items with details (images)
-    const allItems = Object.values(listsMap).flat();
-    const enrichedItems = await enrichWithDetails(allItems, mediaType);
+    // Enrich first ITEMS_TO_ENRICH items of every list (previously sliced 6 total across all lists)
+    const topItems = Object.values(listsMap).flatMap((list) => list.slice(0, ITEMS_TO_ENRICH));
+    const enrichedItems = await enrichWithDetails(topItems, mediaType, topItems.length);
     const enrichedMap = new Map(enrichedItems.map(item => [item.id, item]));
 
     // Rebuild lists with enriched data

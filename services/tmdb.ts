@@ -265,11 +265,31 @@ export const requests = {
   getTvSeasonDetails: (id: string, seasonNumber: number) => `/tv/${id}/season/${seasonNumber}`,
 };
 
-export const getImageUrl = (path: string | null, size: 'original' | 'w500' = 'original') => {
+export type TmdbImageSize =
+  | 'w92'
+  | 'w154'
+  | 'w185'
+  | 'w300'
+  | 'w342'
+  | 'w500'
+  | 'w780'
+  | 'w1280'
+  | 'h632'
+  | 'original';
+
+export const getImageUrl = (path: string | null, size: TmdbImageSize = 'w500') => {
   if (!path) return 'https://via.placeholder.com/500x750?text=No+Image';
   // If path is already a full URL (e.g., from mock data referencing external images), return it
   if (path.startsWith('http')) return path;
   return `https://image.tmdb.org/t/p/${size}${path}`;
+};
+
+export const getImageSrcSet = (
+  path: string | null,
+  variants: ReadonlyArray<{ size: TmdbImageSize; width: number }>
+): string | undefined => {
+  if (!path || path.startsWith('http')) return undefined;
+  return variants.map(({ size, width }) => `${getImageUrl(path, size)} ${width}w`).join(', ');
 };
 
 export default tmdb;

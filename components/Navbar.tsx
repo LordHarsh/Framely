@@ -305,8 +305,13 @@ const Navbar: React.FC = () => {
                           <div className="flex-shrink-0 w-10 h-14 rounded overflow-hidden bg-gray-800">
                             {posterSrc ? (
                               <img
-                                src={getImageUrl(posterSrc, "w500")}
+                                src={getImageUrl(
+                                  posterSrc,
+                                  suggestion.poster_path ? "w92" : "w300"
+                                )}
                                 alt={title}
+                                loading="lazy"
+                                decoding="async"
                                 className="w-full h-full object-cover"
                               />
                             ) : (
