@@ -36,15 +36,8 @@ const Home: React.FC = () => {
   const animeCatalog = useAppStore((state) => state.animeCatalog);
   const removeFromWatchHistory = useAppStore((state) => state.removeFromWatchHistory);
   
-  // Select a random movie for the banner from the first 6 trending items.
-  // Only the first ITEMS_TO_ENRICH (6) items per category are enriched with
-  // images.logos by the backend — so we must not pick beyond that slice.
-  const bannerMovie = useMemo(() => {
-    const enrichedSlice = data.trending.slice(0, 6);
-    return enrichedSlice.length > 0
-      ? enrichedSlice[Math.floor(Math.random() * enrichedSlice.length)]
-      : null;
-  }, [data.trending]);
+  // Use the enriched first 6 trending items (logos/keywords/ratings loaded by backend)
+  const bannerMovies = useMemo(() => data.trending.slice(0, 6), [data.trending]);
 
   // Combine all movies for continue watching lookup
   const allMovies = useMemo(() => [
@@ -95,7 +88,7 @@ const Home: React.FC = () => {
       <Navbar />
       <main className="relative z-10 pt-20 md:pt-24 mb-24">
         {/* Hero banner — self-contained block, rows sit below it (Netflix layout) */}
-        <Banner movie={bannerMovie} loading={loading} />
+        <Banner movies={bannerMovies} loading={loading} />
 
         {/* Content rows — start cleanly below the banner with no overlap */}
         <section className="relative z-20 space-y-2 pt-6 pb-8" style={{ overflowX: 'clip' }}>

@@ -46,16 +46,29 @@ export const useTrailerEager = (movie: any) => {
 
   useEffect(() => {
     // Do NOT fetch for invalid IDs
-    if (!movie?.id || movie.id === 0) return;
+    if (!movie?.id || movie.id === 0) {
+      setLoading(false);
+      return;
+    }
 
     // If cached, skip fetch
-    if (cached !== undefined) return;
+    if (cached !== undefined) {
+      setLoading(false);
+      return;
+    }
 
+    let cancelled = false;
     setLoading(true);
 
     resolveTrailer(movie)
       .then((id) => setCache(movie.id, id || null))
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [movie?.id, cached, setCache]);
 
   return {
